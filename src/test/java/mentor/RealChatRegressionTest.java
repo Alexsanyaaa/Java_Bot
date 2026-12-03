@@ -98,7 +98,7 @@ class RealChatRegressionTest {
                 lesson.tasks.set(0, new MentorState.Task("Теория", "exceptions", 45, LEGACY_THEORY, "",
                         theory.resource(), null, null));
                 state.recallDay = Planner.date(state, EVENING); // no recall question in this scenario
-                state.curriculumVersion = 4; // keep the old card text from the real conversation
+                state.curriculumVersion = 5; // keep the old card text from the real conversation
                 DayMemory.remember(state, EVENING.minusSeconds(60), "ты прислал только теорию но не задание", MENTOR_TASK, null);
                 return null;
             });

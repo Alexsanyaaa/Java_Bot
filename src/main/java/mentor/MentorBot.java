@@ -42,6 +42,19 @@ final class MentorBot {
                     + "|\\bсч[её]тчик\\w*\\s+(?:обнов|измен|поправ)|\\bна\\s+следующем\\s+пуллинге\\b)");
     private static final Pattern CODE_LIKE = Pattern.compile(
             "```|[{};]\\s*$|\\breturn\\b|\\bpublic\\b|\\bclass\\s+\\w|\\bSELECT\\b|=>|->", Pattern.MULTILINE);
+    /** A question about Java/Spring/SQL itself, not about the plan: «что такое LinkedList?», «объясни volatile». */
+    private static final Pattern THEORY_QUESTION = Pattern.compile(
+            "\\?|^\\s*(что такое|чем|почему|зачем|как работает|как устроен|в ч[её]м|объясни|расскажи|поясни|"
+                    + "разница|какая разница|когда (нужен|нужно|использ)|можно ли)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    /** Questions about the plan itself still get the lesson: «что делать дальше?», «какое задание?». */
+    private static final Pattern PLAN_QUESTION = Pattern.compile(
+            "(что|чем) (мне )?(делать|заняться)|что дальше|как(ое|ой|ие) (сегодня )?(задани|урок|шаг|задач)|"
+                    + "дай (задани|задач)|какой (у меня )?(шаг|урок)|(урок|шаг|задани|задач|разминк|дедлайн|стрик)\\S*\\s*\\?",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    /** Lesson nagging that slips into an answer to a plain question: «Шаг 3 урока #15 всё ещё на месте». */
+    private static final Pattern LESSON_NAG = Pattern.compile(
+            "(?iu)(шаг\\S*\\s*\\d|урок\\S*\\s*#?\\d|урок #|\\bстрик|строги\\S* час|дедлайн|разминк|"
+                    + "текущ\\S* (урок|шаг|задани)|вернёмся к (уроку|шагу|заданию)|теори\\S* гонять|teoría)");
     private static final Pattern CHAT_SENTENCES =Pattern.compile("(?<=[.!?])(?=\\h)|(?<=[.!?]\\*\\*)(?=\\h)|(?<=\\n)");
     private static final int MAX_SUBMISSION_LENGTH = 16_000;
     private static final String HELP = """
@@ -765,9 +778,9 @@ final class MentorBot {
                 }
                 String confirmed = upcoming(state, now);
                 yield new Reply((confirmed.isBlank() ? "" : "Подтверждённые уроки\n" + confirmed + "\n\n")
-                        + "Черновик новых занятий. "
-                        + LearningCatalog.INTERVIEW_TRACK_MINUTES + " мин на теорию, алгоритмы и интервью. "
-                        + LearningCatalog.PRACTICE_MINUTES + " мин на дополнительную практику.\n"
+                        + "Черновик новых занятий. Две темы в день: основная подробно, вторая коротко. До "
+                        + (LearningCatalog.INTERVIEW_TRACK_MINUTES + 15) + " мин на теорию, алгоритмы и интервью, "
+                        + LearningCatalog.DAILY_PRACTICE_MINUTES + " мин на практику (3 задачи).\n"
                         + draftText(state) + "\nПодтверди, чтобы подобрать темы и включить напоминания.",
                         new Button("Подтвердить", "confirm"));
             }
@@ -1419,6 +1432,9 @@ final class MentorBot {
         String recallQuestion = !progressReply && recallOpen(snapshot, now)
                 ? LearningCatalog.interviewQuestion(snapshot.recallTopic).prompt() : "";
         boolean routerFailed = false;
+        // A plain question gets a plain answer: no lesson, step or deadline talk (2026-12-03, LinkedList question
+        // answered with «Шаг 3 урока #15 всё ещё на месте»).
+        boolean asking = !progressReply && asksTheory(message);
         // «Решил», «accepted» about a warm-up problem: the bot marks it solved itself, no /solved needed.
         Integer solvedNow = progressReply ? null : solvedWarmup(snapshot, message, submissionLesson);
         String solvedNote = "";
@@ -1466,17 +1482,19 @@ final class MentorBot {
                 boolean conversational = message.length() < 200 && !CODE_LIKE.matcher(message).find();
                 if (!reviewNow(chat, conversational)) return;
             }
+            if (intent == MentorModel.Intent.QUESTION) asking = !progressReply;
             if (intent == MentorModel.Intent.RECALL && !recallQuestion.isBlank()) {
                 recallAnswer(chat, message, now);
                 return;
             }
         }
         MentorModel.Dialogue result;
+        final boolean questionMode = asking;
         try {
             MentorState current = solvedNow == null ? snapshot : store.read(state -> state);
             String notes = MentorContext.snapshot(current, message, now) + solvedNote;
             result = withTyping(chat, () -> model.talk(message, DayMemory.dialogue(current, now), notes,
-                    ping == null ? "" : ProjectCheckins.context(current, ping, now), progressReply));
+                    ping == null ? "" : ProjectCheckins.context(current, ping, now), progressReply, false, questionMode));
         } catch (IOException failure) {
             LOG.warn("Ответ ментора недоступен: {}", failure.getClass().getSimpleName());
             if (progressReply && ping != null) {
@@ -1498,6 +1516,7 @@ final class MentorBot {
             return;
         }
         String safeAnswer = withoutChatCredit(result.answer());
+        if (asking) safeAnswer = withoutLessonNag(safeAnswer);
         if (routerFailed && submissionLesson != null && !safeAnswer.isBlank()) {
             safeAnswer += "\n\n(Если это был ответ на задание — отправь его через «Ответить» или «Вот моё решение: …».)";
         }
@@ -1623,6 +1642,26 @@ final class MentorBot {
         if (id == null || id < 1 || state.solved.contains(id)) return null;
         if (step != null && id.equals(step.algorithmId())) return null;
         return id;
+    }
+
+    static boolean asksTheory(String message) {
+        return THEORY_QUESTION.matcher(message).find() && !PLAN_QUESTION.matcher(message).find()
+                && !CODE_LIKE.matcher(message).find();
+    }
+
+    /** Drops sentences about lessons, steps, streak or deadlines from an answer to a plain question. */
+    static String withoutLessonNag(String answer) {
+        var kept = new StringBuilder();
+        for (String part : CHAT_SENTENCES.split(answer)) {
+            if (part.contains("```") || part.contains("`")) {
+                kept.append(part);
+                continue;
+            }
+            String plain = TelegramText.format(part).text();
+            if (!LESSON_NAG.matcher(plain).find()) kept.append(part);
+        }
+        String cleaned = kept.toString().strip();
+        return cleaned.length() < answer.strip().length() / 3 ? answer.strip() : cleaned;
     }
 
     static String withoutChatCredit(String answer) {
@@ -1901,7 +1940,8 @@ final class MentorBot {
         state.lessons.stream().filter(item -> !item.started && !item.paused && item.start.isAfter(now) && item.tasks.size() > 2
                         && item.tasks.get(2).type().equals("Собеседование"))
                 .forEach(item -> item.tasks.set(2,
-                        LearningCatalog.interview(state, Planner.date(state, item.start), item.tasks.getFirst().topic())));
+                        LearningCatalog.interview(state, Planner.date(state, item.start), item.tasks.getFirst().topic(),
+                                LearningCatalog.pairOf(item.tasks.getFirst()))));
     }
 
     private String solved(MentorState state, String args) {
@@ -2153,9 +2193,15 @@ final class MentorBot {
     }
 
     private static String agenda(Lesson lesson) {
-        return shortTitle(lesson.tasks.getFirst()) + " · "
+        Task theory = lesson.tasks.getFirst();
+        String pair = LearningCatalog.pairOf(theory);
+        Task practice = lesson.tasks.getLast();
+        // A two-topic day lists both topics; the three practice tasks are on the card, not in the week list.
+        return shortTitle(theory) + (pair.isEmpty() ? "" : " + " + LearningCatalog.topicTitle(pair)) + " · "
                 + shortTitle(lesson.tasks.get(1)) + " · интервью"
-                + "\nДоп. практика (" + lesson.tasks.getLast().minutes() + " мин). " + lesson.tasks.getLast().prompt();
+                + (practice.prompt().startsWith("Три задачи")
+                        ? " · практика: 3 задачи, " + practice.minutes() + " мин"
+                        : "\nДоп. практика (" + practice.minutes() + " мин). " + practice.prompt());
     }
 
     private static String shortTitle(Task task) {

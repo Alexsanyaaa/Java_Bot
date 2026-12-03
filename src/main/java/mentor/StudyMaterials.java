@@ -1,9 +1,16 @@
 package mentor;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/** Hand-selected sections checked on 2026-11-14. No model or web request is needed to prepare a lesson. */
+/**
+ * Hand-picked reading for each topic, in Russian: Metanit, Habr, JavaRush and YouTube. The owner asked on
+ * 2026-12-03 for articles and videos instead of English documentation (a browser translator also translates the
+ * code). Every URL was opened on 2026-12-03; YouTube videos were checked through oEmbed (title and channel).
+ * Where no single good video was found, a YouTube search link is given, so a dead video never breaks a lesson.
+ */
 final class StudyMaterials {
     private StudyMaterials() {}
 
@@ -18,150 +25,261 @@ final class StudyMaterials {
         return readings(topic).stream().map(Reading::text).collect(Collectors.joining("\n\n"));
     }
 
+    private static final String METANIT = "https://metanit.com/java/tutorial/";
+    private static final String METANIT_PG = "https://metanit.com/sql/postgresql/";
+
     static List<Reading> readings(String topic) {
         return switch (topic) {
             case "collections" -> List.of(
-                    new Reading("Metanit: Object", "https://metanit.com/java/tutorial/3.9.php", 12,
-                            "equals, hashCode и согласованность их результатов.",
+                    metanit("Metanit: класс Object", "3.9.php", 12,
+                            "equals, hashCode и почему их переопределяют вместе.",
                             "Только подразделы про hashCode и equals; клонирование пропустить."),
-                    new Reading("Metanit: HashMap", "https://metanit.com/java/tutorial/5.8.php", 13,
+                    metanit("Metanit: HashMap", "5.8.php", 13,
                             "put, get, containsKey и замену значения по существующему ключу.",
-                            "Разделы Map и HashMap; методы удаления по условию и обход всех вариантов API не нужны."));
+                            "Разделы Map и HashMap; обход всех методов API не нужен."),
+                    search("YouTube: как устроен HashMap", "java HashMap как устроен equals hashCode", 15));
             case "interfaces" -> List.of(
-                    new Reading("Metanit: интерфейсы", "https://metanit.com/java/tutorial/3.7.php", 9,
+                    metanit("Metanit: интерфейсы", "3.7.php", 9,
                             "Объявление интерфейса, implements, методы default, static и private.",
                             "Разделы про методы; вложенные интерфейсы пропустить."),
-                    new Reading("Metanit: конфликт реализаций", "https://metanit.com/java/tutorial/3.29.php", 8,
+                    metanit("Metanit: множественная реализация интерфейсов", "3.29.php", 8,
                             "Конфликт одинаковых default-методов и выбор реализации через Interface.super.",
-                            "Пример Printable/Console и два способа устранения конфликта."),
-                    new Reading("Metanit: абстрактные классы", "https://metanit.com/java/tutorial/3.6.php", 8,
+                            "Пример с двумя интерфейсами и два способа устранить конфликт."),
+                    metanit("Metanit: абстрактные классы", "3.6.php", 8,
                             "Состояние, конструктор и абстрактный метод; отличие от интерфейса.",
-                            "Определение и первый пример наследования; остальные примеры по желанию."));
-            case "di" -> List.of(new Reading("Spring: Dependency Injection (англ.)",
-                    "https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html", 25,
-                    "Кто создаёт зависимости и как передать сервису репозиторий через конструктор.",
-                    "Введение и Constructor-based Dependency Injection до Constructor Argument Resolution. "
-                            + "Оставшееся время — разобрать пример SimpleMovieLister; XML-конфигурации пропустить."));
-            case "mvc" -> List.of(
-                    new Reading("Spring: REST-контроллер (англ.)", "https://spring.io/guides/gs/rest-service/", 15,
-                            "Связь URL, @RestController, @GetMapping, параметра и JSON-ответа.",
-                            "Create a Resource Representation Class и Create a Resource Controller. Установку и сборку пропустить."),
-                    requestBody(10, "Как JSON тела POST попадает в аргумент метода через HttpMessageConverter.",
-                            "Введение и первый пример @RequestBody; валидацию подробно разберём отдельно."));
-            case "dto" -> List.of(requestBody(25,
-                    "@RequestBody, @Valid, ошибки входных данных и ответ 400. Отделить поля входного DTO от бизнес-правил.",
-                    "Вся короткая страница, включая пример с Errors; по ссылкам на следующие главы не переходить."));
-            case "jpa" -> List.of(new Reading("Spring: JPA и репозиторий (англ.)",
-                    "https://spring.io/guides/gs/accessing-data-jpa/", 25,
-                    "@Entity, @Id, конструктор сущности, CrudRepository и создание реализации интерфейса Spring Data.",
-                    "Define a Simple Entity и Create Simple Queries. Сборку приложения и полный проект не повторять."));
-            case "atomicity" -> List.of(
-                    new Reading("Metanit: потоки и класс Thread", "https://metanit.com/java/tutorial/8.1.php", 7,
-                            "Что такое поток, главный поток программы и зачем их несколько.",
-                            "Вводная часть и методы Thread; join и sleep — только понять смысл."),
-                    new Reading("Metanit: создание потоков", "https://metanit.com/java/tutorial/8.2.php", 6,
-                            "Как запустить свой поток через Thread и Runnable и почему start(), а не run().",
-                            "Первые два примера; лямбды для Runnable можно бегло."),
-                    new Reading("Metanit: volatile", "https://metanit.com/java/tutorial/8.16.php", 5,
-                            "Видимость изменения общей переменной между потоками.",
-                            "Определение volatile и первый пример; выписать, какие операции выполняет каждый поток."),
-                    new Reading("Metanit: атомарность", "https://metanit.com/java/tutorial/8.17.php", 7,
-                            "Составные операции, потерю обновления и атомарный incrementAndGet.",
-                            "Введение, пример счётчика и операции увеличения; массивы и атомарные ссылки пока пропустить."));
-            case "sql" -> List.of(
-                    new Reading("Metanit: LEFT JOIN", "https://metanit.com/sql/postgresql/6.3.php", 8,
-                            "Какая строка остаётся у пользователя без заказов и где появляются NULL.",
-                            "Только LEFT JOIN; RIGHT, FULL и CROSS JOIN пока пропустить."),
-                    new Reading("Metanit: группировка соединения", "https://metanit.com/sql/postgresql/6.4.php", 10,
-                            "Группировку по покупателю и подсчёт его заказов, включая покупателей без заказов.",
-                            "Первые два запроса с Customers и Orders; пример с суммой товаров пропустить."),
-                    new Reading("PostgreSQL: COUNT (англ.)", "https://www.postgresql.org/docs/current/functions-aggregate.html", 7,
-                            "Различие count(*) и count(expression) при NULL.",
-                            "Только две строки count в таблице General-Purpose Aggregate Functions."));
-            case "transactions" -> List.of(
-                    new Reading("PostgreSQL: транзакции (англ.)", "https://www.postgresql.org/docs/current/tutorial-transactions.html", 12,
-                            "Перевод денег как единое действие, BEGIN, COMMIT и ROLLBACK.",
-                            "От начала до SAVEPOINT; вложенные точки сохранения пока пропустить."),
-                    new Reading("Spring: @Transactional (англ.)",
-                            "https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html", 13,
-                            "Границу транзакции на сервисе, вызов через proxy и ограничение self-invocation.",
-                            "Первый пример и примечание про self-invocation. Полную таблицу настроек не учить."));
-            case "streams" -> List.of(
-                    new Reading("Metanit: filter и map", "https://metanit.com/java/tutorial/10.3.php", 15,
-                            "Фильтрацию и преобразование элементов; связать их в один конвейер.",
-                            "Примеры filter и map; flatMap пока пропустить."),
-                    new Reading("Java: Stream (англ.)", "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html", 10,
-                            "Ленивое выполнение, терминальную операцию и запрет повторного использования одного Stream.",
-                            "Вводный текст до списка методов; полный справочник не читать."));
+                            "Определение и первый пример наследования."));
             case "exceptions" -> List.of(
-                    new Reading("Metanit: try/catch/finally", "https://metanit.com/java/tutorial/2.10.php", 10,
+                    metanit("Metanit: try/catch/finally", "2.10.php", 10,
                             "Порядок выполнения при успешном вызове и при исключении.",
                             "Первые примеры до раздела про сокращённую конструкцию."),
-                    new Reading("Metanit: классы исключений", "https://metanit.com/java/tutorial/4.2.php", 8,
+                    metanit("Metanit: классы исключений", "4.2.php", 8,
                             "Различие проверяемых и непроверяемых исключений, роль RuntimeException.",
-                            "Иерархию и подразделы про два вида исключений; собственные типы пока не создавать."),
-                    new Reading("Metanit: try-with-resources", "https://metanit.com/java/tutorial/6.2.php", 7,
-                            "Закрытие ресурса при нормальном выходе и ошибке, роль AutoCloseable.",
+                            "Иерархия и подразделы про два вида исключений."),
+                    metanit("Metanit: try-с-ресурсами", "6.2.php", 7,
+                            "Закрытие ресурса при нормальном выходе и при ошибке, роль AutoCloseable.",
                             "Первый пример автоматического закрытия; детали файлового API не учить."));
+            case "threads" -> List.of(
+                    metanit("Metanit: многопоточность и класс Thread", "8.1.php", 7,
+                            "Что такое поток, главный поток, методы start, join, sleep и состояния потока.",
+                            "Вся страница; таблицу состояний выпиши себе."),
+                    metanit("Metanit: создание и выполнение потоков", "8.2.php", 8,
+                            "Два способа: наследник Thread и Runnable (в том числе лямбдой). Почему start(), а не run().",
+                            "Вся страница."),
+                    metanit("Metanit: управление потоками", "8.11.php", 8,
+                            "join, sleep, имя и приоритет потока, потоки-демоны.",
+                            "Вся страница."),
+                    video("YouTube: «Многопоточность в Java БАЗА за 40 минут» (Павел Сорокин)", "NCCQOw5d1lY", 15,
+                            "То же самое вживую: создание потоков и join.",
+                            "Можно вместо одной из статей. Смотри, пока не начнётся synchronized, — это следующая ступень."));
+            case "thread-stop" -> List.of(
+                    metanit("Metanit: завершение и прерывание потока", "8.4.php", 10,
+                            "Остановка через флаг, interrupt(), isInterrupted() и InterruptedException у sleep.",
+                            "Вся страница."),
+                    metanit("Metanit: виртуальные потоки", "8.12.php", 10,
+                            "Чем виртуальный поток отличается от обычного, Thread.ofVirtual() и startVirtualThread().",
+                            "Вся страница; пул виртуальных потоков — бегло, пулы будут позже."),
+                    habr("Хабр: «Многопоточность в Java»", "https://habr.com/ru/post/164487/", 7,
+                            "Раздел про прерывание: что делает interrupt() и почему нельзя глотать InterruptedException.",
+                            "Только раздел про прерывание потоков."));
+            case "synchronized" -> List.of(
+                    metanit("Metanit: синхронизация потоков, synchronized", "8.3.php", 12,
+                            "Гонку на общем ресурсе, монитор объекта, synchronized-блок и synchronized-метод.",
+                            "Вся страница."),
+                    video("YouTube: «Ключевое слово synchronized» (Sergey Arkhipov)", "44GqCiEjY14", 13,
+                            "Гонку и её исправление через synchronized на живом примере.",
+                            "Весь ролик."),
+                    habr("JavaRush: «Thread'ом Java не испортишь: Часть II — синхронизация»",
+                            "https://javarush.com/groups/posts/2048-threadom-java-ne-isportishjh--chastjh-ii---sinkhronizacija", 10,
+                            "Монитор, блокировка и состояние BLOCKED.",
+                            "По желанию, если после Metanit осталось непонятно; wait/notify оттуда — на следующей ступени."));
+            case "atomicity" -> List.of(
+                    metanit("Metanit: volatile", "8.16.php", 6,
+                            "Видимость изменения общей переменной между потоками.",
+                            "Определение volatile и пример с флагом."),
+                    metanit("Metanit: атомарность и Atomics", "8.17.php", 9,
+                            "Почему count++ — не одна операция, потеря обновления и AtomicInteger.incrementAndGet().",
+                            "Введение, пример счётчика; атомарные массивы и ссылки пока пропустить."),
+                    video("YouTube: «Неблокирующая синхронизация и AtomicInteger» (Онлайн уроки по Java)", "g7ynfDFoCL4", 12,
+                            "AtomicInteger вместо synchronized на примере.",
+                            "Весь ролик; можно вместо второй статьи."));
+            case "wait-notify" -> List.of(
+                    metanit("Metanit: взаимодействие потоков, wait и notify", "8.5.php", 12,
+                            "wait освобождает монитор, notify/notifyAll будят, зачем wait в цикле while; пример производитель-потребитель.",
+                            "Вся страница."),
+                    video("YouTube: «Методы wait и notify. Блокирующая очередь» (Sergey Arkhipov)", "CA4oUmywL28", 15,
+                            "Своя блокирующая очередь на wait/notify.",
+                            "Весь ролик."));
+            case "locks" -> List.of(
+                    metanit("Metanit: семафоры", "8.6.php", 8,
+                            "Semaphore: разрешения, acquire и release, ограничение числа одновременных потоков.",
+                            "Вся страница."),
+                    metanit("Metanit: блокировки, ReentrantLock", "8.9.php", 8,
+                            "lock/unlock в try/finally, tryLock и чем Lock гибче synchronized.",
+                            "Вся страница."),
+                    metanit("Metanit: условия в блокировках", "8.10.php", 6,
+                            "Condition: await/signal как wait/notify для Lock.",
+                            "Пример производитель-потребитель."),
+                    video("YouTube: «Как устроить Deadlock» (Sergey Arkhipov)", "MKV3rPWqUvc", 10,
+                            "Как два потока ждут друг друга вечно.",
+                            "Весь ролик."));
+            case "executors" -> List.of(
+                    metanit("Metanit: Callable и Future", "8.13.php", 8,
+                            "Задача с результатом, Future.get() и где поток ждёт.",
+                            "Вся страница."),
+                    metanit("Metanit: Executor — исполнитель задач", "8.14.php", 9,
+                            "ExecutorService, submit, shutdown и закрытие пула.",
+                            "Вся страница."),
+                    video("YouTube: «Сервис запуска потоков (ExecutorService)» (Онлайн уроки по Java)", "jFKrnW5ElMg", 15,
+                            "Разные пулы, возврат значения и исключение из задачи.",
+                            "Весь ролик; можно вместо статей."));
+            case "completable" -> List.of(
+                    metanit("Metanit: CompletableFuture и промисы", "8.18.php", 12,
+                            "supplyAsync, thenApply, thenAccept, thenCombine и join.",
+                            "Вся страница."),
+                    metanit("Metanit: CompletableFuture, ошибки и завершение", "8.19.php", 10,
+                            "exceptionally, handle и что происходит с исключением в цепочке.",
+                            "Вся страница."),
+                    search("YouTube: CompletableFuture по-русски", "CompletableFuture java на русском", 15));
+            case "sql" -> List.of(
+                    reading("Metanit: OUTER JOIN", METANIT_PG + "6.3.php", 8,
+                            "Какая строка остаётся у пользователя без заказов и где появляются NULL.",
+                            "Только LEFT JOIN; RIGHT, FULL и CROSS JOIN пока пропустить."),
+                    reading("Metanit: группировка в соединениях", METANIT_PG + "6.4.php", 10,
+                            "Группировку по покупателю и подсчёт его заказов, включая покупателей без заказов.",
+                            "Первые два запроса с Customers и Orders."),
+                    reading("Metanit: агрегатные функции", METANIT_PG + "4.5.php", 7,
+                            "Различие COUNT(*) и COUNT(столбец) при NULL.",
+                            "Раздел про COUNT."));
+            case "di" -> List.of(
+                    habr("Хабр: «Введение в Spring, или что делать, если по всему проекту @Autowired и @Component»",
+                            "https://habr.com/ru/post/455794/", 15,
+                            "Что такое IoC и DI на простом примере, кто создаёт объекты и как передаются зависимости.",
+                            "До настройки XML; Maven-подключение пролистать."),
+                    habr("Хабр: «Что такое Spring Framework? От внедрения зависимостей до Web MVC»",
+                            "https://habr.com/ru/articles/490586/", 10,
+                            "ApplicationContext, @Component, @Autowired и внедрение через конструктор.",
+                            "Только части про контекст и внедрение зависимостей; Web MVC — на следующем уроке."));
+            case "mvc" -> List.of(
+                    habr("JavaRush: «Обзор REST. Часть 3: RESTful сервис на Spring Boot»",
+                            "https://javarush.com/groups/posts/2488-obzor-rest-chastjh-3-sozdanie-restful-servisa-na-spring-boot", 20,
+                            "@RestController, @GetMapping/@PostMapping, @PathVariable и @RequestBody на живом примере.",
+                            "Создание контроллера и методов; генерацию проекта пролистать."),
+                    search("YouTube: REST-контроллер на Spring Boot", "spring boot rest контроллер RequestBody для начинающих", 15));
+            case "dto" -> List.of(
+                    habr("Хабр: «Валидация и обработка исключений с помощью Spring»", "https://habr.com/ru/articles/523888/", 15,
+                            "@Valid на @RequestBody, аннотации @NotNull, @Positive и ответ 400 при ошибке.",
+                            "Валидация DTO; собственные валидаторы пропустить."),
+                    habr("JavaRush: «REST API и валидация данных»",
+                            "https://javarush.com/groups/posts/3918-rest-api-i-validacija-dannihkh", 10,
+                            "Что проверяет DTO, а что — бизнес-логика в сервисе.",
+                            "Примеры с контроллером."));
+            case "jpa" -> List.of(
+                    habr("Хабр: «Middle-starter-pack по Spring Data»", "https://habr.com/ru/articles/824936/", 15,
+                            "@Entity, @Id, @GeneratedValue, репозиторий на CrudRepository и как Spring создаёт его реализацию.",
+                            "Сущность, репозиторий и сервис; продвинутые запросы пропустить."),
+                    habr("Хабр: «Spring Data JPA»", "https://habr.com/ru/articles/435114/", 10,
+                            "Методы по имени (findBy…) и что уже есть в CrudRepository.",
+                            "Первые разделы; @Query и @Modifying — бегло."));
+            case "transactions" -> List.of(
+                    reading("Postgres Pro: транзакции (по-русски)", "https://postgrespro.ru/docs/postgresql/current/tutorial-transactions", 10,
+                            "Перевод денег как единое действие, BEGIN, COMMIT и ROLLBACK.",
+                            "От начала до точек сохранения (SAVEPOINT)."),
+                    habr("Хабр: «Управление транзакциями в Spring: подробно о @Transactional»",
+                            "https://habr.com/ru/companies/spring_aio/articles/911160/", 15,
+                            "Как @Transactional оборачивает бин в прокси и почему вызов через this не открывает транзакцию.",
+                            "Основы и раздел про прокси; propagation — бегло."));
+            case "streams" -> List.of(
+                    metanit("Metanit: введение в Stream API", "10.1.php", 8,
+                            "Источник, промежуточные и терминальные операции; ленивость.",
+                            "Вся страница."),
+                    metanit("Metanit: фильтрация и отображение", "10.3.php", 10,
+                            "filter, map и forEach в одном конвейере.",
+                            "Примеры filter и map; flatMap пока пропустить."),
+                    search("YouTube: Stream API по-русски", "java stream api для начинающих filter map", 15));
             case "http-auth" -> List.of(
-                    new Reading("RFC 7617: HTTP Basic (англ.)", "https://www.rfc-editor.org/rfc/rfc7617.html", 8,
-                            "Формат login:password, кодирование Base64 и необходимость защищённого канала.",
-                            "Разделы 2 и 4; обсуждение кодировок в приложении пропустить."),
-                    new Reading("Spring: Basic Authentication (англ.)",
-                            "https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/basic.html", 8,
-                            "Запрос без учётных данных, ответ 401 и повторный запрос с Authorization.",
-                            "Первые две схемы прохождения запроса; конфигурацию пока не копировать."),
-                    new Reading("Spring: права на запросы (англ.)",
-                            "https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html", 9,
-                            "Разницу между authenticated и проверкой полномочий для маршрута, отказ в доступе.",
-                            "Введение и первый пример правил; полный перечень matchers пропустить."));
+                    habr("Хабр: «Разбираемся с концепцией аутентификации в HTTP»", "https://habr.com/ru/articles/682170/", 12,
+                            "Схема Basic, заголовок Authorization, 401 и WWW-Authenticate.",
+                            "Разделы про Basic; остальные схемы — бегло."),
+                    habr("Хабр: «Spring Security для начинающих: конспект от аутентификации до JWT»",
+                            "https://habr.com/ru/articles/946912/", 13,
+                            "Аутентификация против авторизации, 401 против 403, цепочка фильтров.",
+                            "До JWT."));
             case "tests" -> List.of(
-                    new Reading("Spring: модульные тесты (англ.)", "https://docs.spring.io/spring-framework/reference/testing/unit.html", 12,
-                            "Тестирование обычного объекта без контейнера, передачу зависимостей и замену внешних вызовов.",
-                            "Введение перед Mock Objects; полный каталог заглушек не нужен."),
-                    new Reading("Spring: интеграционные тесты (англ.)", "https://docs.spring.io/spring-framework/reference/testing/integration.html", 13,
-                            "Проверку связей компонентов, контекста и транзакций с инфраструктурой.",
-                            "Введение и Goals of Integration Testing; отдельные главы TestContext пока не открывать."));
-            case "generics" -> List.of(new Reading("Dev.java: Generics", "https://dev.java/learn/generics/", 25,
-                    "Инвариантность, upper and lower bounded wildcards.",
-                    "Подразделы про wildcards, включая рекомендации, когда использовать extends и super."));
-            case "optional" -> List.of(new Reading("Java 21: Optional",
-                    "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html", 25,
-                    "ofNullable, map, flatMap, orElse и orElseGet.",
-                    "Прочитай описания этих методов и сравни поведение для пустого Optional."));
-            case "executors" -> List.of(new Reading("Java 21: ExecutorService",
-                    "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html",
-                    25, "submit, Future, жизненный цикл пула.",
-                    "Введение, примеры использования и определения submit и close."));
-            case "sql-aggregates" -> List.of(new Reading("PostgreSQL: Aggregate Functions",
-                    "https://www.postgresql.org/docs/current/tutorial-agg.html", 25,
-                    "Порядок фильтрации WHERE, группировки GROUP BY и отбора групп HAVING.",
-                    "Разбери два последних примера с GROUP BY и HAVING и придумай свой набор из 5 строк."));
+                    habr("Хабр: «Туториал по JUnit 5 — Введение»", "https://habr.com/ru/articles/590607/", 10,
+                            "@Test, assertEquals, assertThrows и структура тестового класса.",
+                            "Вся статья."),
+                    habr("Хабр: «Обзор модульного и интеграционного тестирования Spring Boot»",
+                            "https://habr.com/ru/articles/561520/", 15,
+                            "Чем юнит-тест отличается от интеграционного и что ловит только тест с базой.",
+                            "Введение и раздел про модульные тесты; срезы контекста — бегло."));
+            case "generics" -> List.of(
+                    metanit("Metanit: обобщения (Generics)", "3.11.php", 8,
+                            "Обобщённый класс и метод, зачем они нужны.",
+                            "Вся страница."),
+                    metanit("Metanit: wildcards в обобщениях", "3.32.php", 12,
+                            "Инвариантность, ? extends и ? super, правило «читаю — extends, пишу — super».",
+                            "Вся страница."),
+                    search("YouTube: wildcards в Java", "java generics wildcards extends super на русском", 10));
+            case "optional" -> List.of(
+                    metanit("Metanit: тип Optional", "10.12.php", 15,
+                            "ofNullable, map, orElse, orElseGet и isPresent.",
+                            "Вся страница."),
+                    search("YouTube: Optional в Java", "java Optional для начинающих orElse orElseGet", 10));
+            case "sql-aggregates" -> List.of(
+                    reading("Metanit: агрегатные функции", METANIT_PG + "4.5.php", 10,
+                            "COUNT, SUM, AVG, MIN, MAX и как они обходят NULL.",
+                            "Вся страница."),
+                    reading("Metanit: группировка", METANIT_PG + "4.6.php", 15,
+                            "GROUP BY и HAVING; порядок WHERE → GROUP BY → HAVING.",
+                            "Вся страница."));
             case "indexes" -> List.of(
-                    new Reading("PostgreSQL: Indexes", "https://www.postgresql.org/docs/current/indexes-intro.html",
-                            10, "Зачем нужен индекс и как он влияет на вставки.", "Только введение."),
-                    new Reading("PostgreSQL: EXPLAIN", "https://www.postgresql.org/docs/current/using-explain.html",
-                            15, "Seq Scan, Index Scan и оценка числа строк.",
-                            "EXPLAIN Basics, первые примеры. EXPLAIN ANALYZE оставь на потом."));
-            case "spring-errors" -> List.of(new Reading("Spring: Exceptions",
-                    "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html",
-                    25, "@ExceptionHandler, @ControllerAdvice, ResponseEntity.",
-                    "Введение, пример обработчика и возвращаемые значения. Форматы представлений пропусти."));
-            case "collectors" -> List.of(new Reading("Java 21: Collectors",
-                    "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Collectors.html",
-                    25, "groupingBy, counting и toMap с функцией слияния.",
-                    "Вводные примеры и только перегрузки для перечисленных операций."));
-            case "mockmvc" -> List.of(new Reading("Spring: MockMvc",
-                    "https://docs.spring.io/spring-framework/reference/testing/mockmvc.html", 25,
-                    "Цель MockMvc, настройка, запрос и проверка результата.",
-                    "Введение и первые примеры Setup Choices и Performing Requests. Достаточно одного теста."));
+                    habr("Хабр: «Погружение в индексы PostgreSQL»", "https://habr.com/ru/companies/otus/articles/747882/", 15,
+                            "Зачем нужен индекс, B-tree и цена индекса при записи.",
+                            "Введение и B-tree; редкие типы индексов пропустить."),
+                    reading("Postgres Pro: использование EXPLAIN (по-русски)",
+                            "https://postgrespro.ru/docs/postgresql/current/using-explain", 10,
+                            "Seq Scan, Index Scan и оценка числа строк.",
+                            "Основы EXPLAIN, первые примеры. EXPLAIN ANALYZE оставь на потом."));
+            case "spring-errors" -> List.of(
+                    habr("Хабр: «Обработка исключений в контроллерах Spring»", "https://habr.com/ru/articles/528116/", 20,
+                            "@ExceptionHandler, @ControllerAdvice и ResponseEntity с нужным кодом.",
+                            "Вся статья; HandlerExceptionResolver — бегло."));
+            case "collectors" -> List.of(
+                    metanit("Metanit: метод collect", "10.6.php", 10,
+                            "toList, toSet, toMap и функцию слияния при одинаковых ключах.",
+                            "Вся страница."),
+                    metanit("Metanit: группировка", "10.7.php", 12,
+                            "groupingBy, counting и summing.",
+                            "Вся страница."));
+            case "mockmvc" -> List.of(
+                    habr("Хабр: «Тестирование Spring Boot через MockMVC»", "https://habr.com/ru/companies/otus/articles/746414/", 20,
+                            "@WebMvcTest, MockMvc.perform, status() и jsonPath(), заглушка сервиса.",
+                            "Первый полный пример; безопасность пропустить."));
             default -> List.of();
         };
     }
 
-    private static Reading requestBody(int minutes, String focus, String boundary) {
-        return new Reading("Spring: @RequestBody (англ.)",
-                "https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html",
-                minutes, focus, boundary);
+    private static Reading metanit(String title, String page, int minutes, String focus, String boundary) {
+        return new Reading(title, METANIT + page, minutes, focus, boundary);
+    }
+
+    private static Reading habr(String title, String url, int minutes, String focus, String boundary) {
+        return new Reading(title, url, minutes, focus, boundary);
+    }
+
+    private static Reading reading(String title, String url, int minutes, String focus, String boundary) {
+        return new Reading(title, url, minutes, focus, boundary);
+    }
+
+    private static Reading video(String title, String id, int minutes, String focus, String boundary) {
+        return new Reading(title, "https://www.youtube.com/watch?v=" + id, minutes, focus, boundary);
+    }
+
+    /** A YouTube search instead of one fixed video: always opens and shows fresh Russian videos. */
+    private static Reading search(String title, String query, int minutes) {
+        return new Reading(title, "https://www.youtube.com/results?search_query="
+                + URLEncoder.encode(query, StandardCharsets.UTF_8), minutes,
+                "Выбери одно видео на 10–20 минут, где тему показывают на коде.",
+                "По желанию, вместо или после статьи. Дальше по плейлисту не уходи.");
     }
 }

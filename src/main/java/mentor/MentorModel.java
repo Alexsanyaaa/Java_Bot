@@ -100,9 +100,11 @@ final class MentorModel {
             На каждый день выбери один id из candidates. Сохрани порядок дат и используй уникальные id.
             Обязательно включи все варианты с required=true. Остальные выбирай по учебной ценности.
             Учитывай mastered, уже назначенные уроки из scheduled, дату прошлого урока и пробелы.
-            По возможности чередуй Java, Spring и PostgreSQL.
+            Ты выбираешь основную тему дня. Вторую, короткую тему из другой области (многопоточность по шагу
+            в день, Spring рядом с SQL) бот подберёт сам. У темы есть requires: эти id должны быть в covered
+            или стоять в плане раньше неё. По возможности чередуй Java, Spring и PostgreSQL.
             Ставь базу прежде продолжения: Stream API до Collectors, JOIN и агрегаты до индексов,
-            основы потоков до пулов, Spring MVC до ошибок HTTP и MockMvc, уровни тестов до MockMvc.
+            Spring MVC до ошибок HTTP и MockMvc, уровни тестов до MockMvc.
             Подтверждённая база уже пройдена. Если выбор только из знакомых тем, бери те, которые были раньше всего.
             Не придумывай задания, ссылки и даты. Для каждой позиции верни только id темы.
             Ответ строго в виде JSON: {"topics":["id1","id2"]}. Число id равно числу slots.
@@ -571,6 +573,20 @@ final class MentorModel {
 
     Dialogue talk(String message, List<MentorState.Exchange> history, String studyContext, String projectCheckin,
                   boolean explicitReport, boolean school) throws IOException, InterruptedException {
+        return talk(message, history, studyContext, projectCheckin, explicitReport, school, false);
+    }
+
+    /** Added when he asks a plain question: on 2026-12-01 a LinkedList answer opened and ended with lesson nagging. */
+    static final String QUESTION_MODE = """
+
+            Сейчас он задал вопрос по теме, а не про план. Ответь на него полностью и по делу, как в правиле
+            «Техника»: суть, короткий пример, где спрашивают на собесе. Подколоть можно, но по сути вопроса.
+            В этом ответе ни слова про уроки, шаги, задания, разминку, дедлайны, стрик и строгие часы — даже
+            одной фразой в конце, даже если в заметках шаг не сдан. Про учёбу заговоришь, когда он сам спросит.
+            """;
+
+    Dialogue talk(String message, List<MentorState.Exchange> history, String studyContext, String projectCheckin,
+                  boolean explicitReport, boolean school, boolean question) throws IOException, InterruptedException {
         var messages = new ArrayList<Map<String, String>>();
         // The chat has its own mirror-first persona; the shared reviewer style («не шути над человеком») would fight it.
         String instructions = CHAT_RULES + "\n" + (school ? SCHOOL_REFERENCE : DAILY_REFERENCE) + """
@@ -610,7 +626,8 @@ final class MentorModel {
                 + "Статус уроков здесь точный, а в переписке могут быть и прошлые учебные дни (они помечены датой): "
                 + "помни их — что он рассказывал, на чём буксовал, что обещал, о чём вы спорили, и цепляйся к этому, — "
                 + "но текущий урок и шаг бери только отсюда, а не из старой переписки:\n" + studyContext
-                + (projectCheckin.isBlank() ? "" : "\nПроектный запрос:\n" + projectCheckin)));
+                + (projectCheckin.isBlank() ? "" : "\nПроектный запрос:\n" + projectCheckin)
+                + (question ? QUESTION_MODE : "")));
         for (var exchange : history) {
             if (!exchange.question().isBlank()) appendMessage(messages, "user",
                     exchange.submissionLesson() == null ? exchange.question()

@@ -65,8 +65,16 @@ class AiPlanTest {
         var state = new MentorState();
         planner.resetStudy(state, LocalDate.of(2026, 11, 26), NOV_26);
         var request = planner.planRequest(state, NOV_26);
-        var choices = request.candidates().reversed().stream().map(Planner.PlanTopic::id)
-                .limit(request.slots().size()).toList();
+        // Different from the planner's own order, but every topic still after its prerequisites.
+        var choices = new java.util.ArrayList<String>();
+        var known = new java.util.HashSet<>(request.covered());
+        var left = new java.util.ArrayList<>(request.candidates().reversed().stream().map(Planner.PlanTopic::id).toList());
+        while (choices.size() < request.slots().size()) {
+            String next = left.stream().filter(id -> LearningCatalog.ready(id, known)).findFirst().orElseThrow();
+            left.remove(next);
+            known.add(next);
+            choices.add(next);
+        }
         var calls = new CopyOnWriteArrayList<String>();
         var json = JsonMapper.builder().build();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -98,7 +106,8 @@ class AiPlanTest {
             assertThat(planner.applyPlan(state, NOV_26, request, topics)).isTrue();
             assertThat(firstFuture.tasks.getFirst().topic()).isEqualTo(choices.getFirst());
             assertThat(firstFuture.tasks.getLast().topic()).isEqualTo("practice-" + choices.getFirst());
-            assertThat(firstFuture.tasks.getFirst().resource()).startsWith(StudyMaterials.readings(choices.getFirst()).getFirst().title());
+            assertThat(firstFuture.tasks.getFirst().resource()).startsWith("Основная тема — " + LearningCatalog.topicTitle(choices.getFirst()))
+                    .contains(StudyMaterials.readings(choices.getFirst()).getFirst().title());
             assertThat(planner.planRequest(state, NOV_26).slots()).isEmpty();
         } finally {
             server.stop(0);

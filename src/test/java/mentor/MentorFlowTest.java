@@ -115,7 +115,10 @@ class MentorFlowTest {
             assertThat(sizes).containsExactly(7, 1);
             List<MentorState.Lesson> lessons = store.read(state -> state.lessons);
             for (MentorState.Lesson lesson : lessons) {
-                assertThat(lesson.tasks).extracting(MentorState.Task::minutes).containsExactly(45, 25, 30, 20);
+                // Two topics a day: the main one in depth plus a short second one; three practice tasks.
+                assertThat(lesson.tasks.getFirst().minutes()).isBetween(50, 60);
+                assertThat(lesson.tasks).extracting(MentorState.Task::minutes).endsWith(25, 30, 40);
+                assertThat(lesson.tasks.getFirst().prompt()).contains(LearningCatalog.PAIR_MARK);
                 // School 21 lives in its own mode: the fourth daily step is practice on the lesson's topic.
                 assertThat(lesson.tasks.getLast().type()).isEqualTo("Практика");
                 assertThat(lesson.tasks).allMatch(task -> task.projectId() == null);
@@ -124,7 +127,7 @@ class MentorFlowTest {
                 assertThat(lesson.tasks.getFirst().resource()).contains("https://", "Изучить:", "Граница чтения:")
                         .doesNotContain("youtube.com/playlist");
                 assertThat(StudyMaterials.readings(lesson.tasks.getFirst().topic()).stream()
-                        .mapToInt(StudyMaterials.Reading::minutes).sum()).isEqualTo(25);
+                        .mapToInt(StudyMaterials.Reading::minutes).sum()).isBetween(15, 45);
             });
             assertThat(lessons.getFirst().tasks.getFirst().resource()).contains("metanit.com");
             assertThat(store.read(state -> state.projects.getFirst().closed()).booleanValue()).isFalse();
@@ -463,9 +466,9 @@ class MentorFlowTest {
 
         assertThat(started.currentTask()).isEqualTo(old);
         assertThat(started.pending.text()).isEqualTo("Текущий ответ");
-        assertThat(future.currentTask().minutes()).isEqualTo(45);
+        assertThat(future.currentTask().minutes()).isGreaterThanOrEqualTo(45);
         assertThat(future.currentTask().resource()).contains("https://", "Изучить:", "Граница чтения:");
-        assertThat(state.curriculumVersion).isEqualTo(4);
+        assertThat(state.curriculumVersion).isEqualTo(5);
         assertThat(future.start).isEqualTo(time);
         assertThat(future.preSent).isTrue();
     }

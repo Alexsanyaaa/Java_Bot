@@ -188,8 +188,85 @@ final class LearningCatalog {
                             + "Пришли: тест и способ задать данные для сервиса.",
                     "Выполняет запрос через MockMvc, проверяет статус и JSON, данные контролируемые, например через заглушку сервиса.",
                     "Что проверяет MockMvc, чего не проверит прямой вызов метода контроллера?",
-                    "Маршрутизацию, обработку HTTP-входа, сериализацию и другие настроенные компоненты MVC без запуска реального HTTP-сервера.")
+                    "Маршрутизацию, обработку HTTP-входа, сериализацию и другие настроенные компоненты MVC без запуска реального HTTP-сервера."),
+            // Concurrency ladder (2026-12-03): small steps in the order of Metanit's chapter, each needs the previous one.
+            new Topic("threads", "Потоки: класс Thread, создание и управление",
+                    "Создай два потока: один через наследника Thread, другой через Runnable-лямбду. Каждый 3 раза печатает своё "
+                            + "имя с паузой sleep(100). main дожидается обоих через join и печатает «готово».\n"
+                            + "Пришли: код, вывод и одну фразу — что изменится, если вызвать run() вместо start().",
+                    "Два потока созданы двумя способами, запуск через start(), main ждёт их через join, «готово» печатается последним. "
+                            + "run() выполнил бы код в текущем потоке main последовательно, нового потока не было бы.",
+                    "Чем вызов start() отличается от run() у потока?",
+                    "start() создаёт новый поток и вызывает run() в нём; прямой run() — обычный вызов метода в текущем потоке."),
+            new Topic("thread-stop", "Прерывание потока и виртуальные потоки",
+                    "Поток в цикле печатает «работаю» каждые 200 мс. Через секунду main останавливает его через interrupt(), "
+                            + "а поток выходит с сообщением «остановлен».\nПришли: код, вывод и где именно поток узнаёт о прерывании.",
+                    "Используется interrupt(). Поток проверяет isInterrupted() и/или ловит InterruptedException из sleep и выходит "
+                            + "из цикла, исключение не глотается молча. Понимает, что sleep бросает исключение и сбрасывает флаг.",
+                    "Что делает interrupt() и что должен сделать код, поймавший InterruptedException?",
+                    "interrupt() ставит флаг; sleep, wait и join бросают InterruptedException и сбрасывают флаг. Код завершает работу "
+                            + "или восстанавливает флаг через Thread.currentThread().interrupt(), а не глотает исключение."),
+            new Topic("synchronized", "Гонка потоков и synchronized",
+                    "Класс Counter с методом increment(). Два потока по 10 000 раз вызывают increment(). Сначала без синхронизации, "
+                            + "потом с synchronized.\nПришли: код, итог в обоих случаях и почему без synchronized выходит меньше 20 000.",
+                    "Без синхронизации итог обычно меньше 20 000 из-за гонки: count++ — чтение, +1 и запись. С synchronized всегда "
+                            + "20 000, main дождался потоков через join. Назван монитор (this).",
+                    "На каком объекте блокируется synchronized-метод экземпляра, а на каком — static synchronized метод?",
+                    "Метод экземпляра — на мониторе this, static synchronized — на объекте класса (Counter.class)."),
+            new Topic("wait-notify", "Взаимодействие потоков: wait и notify",
+                    "Сделай «почтовый ящик» на одно сообщение: put(String) ждёт, пока ящик пуст, take() ждёт, пока в нём что-то есть. "
+                            + "Используй synchronized, wait и notifyAll. Один поток кладёт 5 сообщений, другой забирает.\nПришли: код и вывод.",
+                    "wait вызывается внутри synchronized и в цикле while по условию, после изменения состояния — notifyAll или notify. "
+                            + "Все 5 сообщений получены по порядку, без IllegalMonitorStateException.",
+                    "Почему wait() вызывают в цикле while, а не в if?",
+                    "Бывают ложные пробуждения, и условие может смениться, пока поток снова захватывает монитор: после пробуждения его надо проверить заново."),
+            new Topic("locks", "Семафоры и блокировки: Semaphore, ReentrantLock, deadlock",
+                    "Парковка на 2 места: 5 потоков-машин, Semaphore(2) пускает не больше двух одновременно, каждая стоит 300 мс.\n"
+                            + "Пришли: код, вывод (кто заехал и уехал) и одну фразу — что будет, если забыть release().",
+                    "acquire перед парковкой, release в finally; одновременно не больше двух машин. Без release места не освободятся, "
+                            + "и остальные потоки зависнут.",
+                    "Что такое deadlock и как его избежать, когда нужны две блокировки?",
+                    "Два потока держат по блокировке и ждут чужую. Избежать — единый порядок захвата, tryLock с таймаутом или одна общая блокировка."),
+            new Topic("completable", "Асинхронность: CompletableFuture",
+                    "Через CompletableFuture.supplyAsync параллельно «загрузи» цену (sleep 300 мс, 100) и скидку (sleep 300 мс, 15), "
+                            + "объедини через thenCombine и выведи цену со скидкой.\n"
+                            + "Пришли: код, результат и примерное время работы — почему не 600 мс.",
+                    "Две задачи supplyAsync, thenCombine (или allOf) объединяет результаты, join или get в конце. Время около 300 мс: "
+                            + "задачи шли параллельно.",
+                    "Чем thenApply отличается от thenCompose?",
+                    "thenApply превращает результат в значение; thenCompose принимает функцию, возвращающую CompletableFuture, и "
+                            + "разворачивает её без вложенного CompletableFuture<CompletableFuture<T>>.")
     );
+
+    /**
+     * What has to be studied before a topic (2026-12-03: thread pools came before the student had met Thread). A topic
+     * is offered only after its prerequisites were mastered or are on an earlier day of the plan.
+     */
+    private static final java.util.Map<String, List<String>> REQUIRES = java.util.Map.ofEntries(
+            java.util.Map.entry("thread-stop", List.of("threads")),
+            java.util.Map.entry("synchronized", List.of("threads")),
+            java.util.Map.entry("atomicity", List.of("synchronized")),
+            java.util.Map.entry("wait-notify", List.of("synchronized")),
+            java.util.Map.entry("locks", List.of("wait-notify")),
+            java.util.Map.entry("executors", List.of("thread-stop", "synchronized")),
+            java.util.Map.entry("completable", List.of("executors")),
+            java.util.Map.entry("mvc", List.of("di")),
+            java.util.Map.entry("dto", List.of("mvc")),
+            java.util.Map.entry("spring-errors", List.of("mvc")),
+            java.util.Map.entry("mockmvc", List.of("mvc", "tests")),
+            java.util.Map.entry("jpa", List.of("di")),
+            java.util.Map.entry("sql-aggregates", List.of("sql")),
+            java.util.Map.entry("indexes", List.of("sql")),
+            java.util.Map.entry("collectors", List.of("streams")));
+
+    static List<String> requires(String topic) {
+        return REQUIRES.getOrDefault(topic, List.of());
+    }
+
+    /** Ready when every prerequisite is in {@code covered} (mastered or on an earlier day). */
+    static boolean ready(String topic, java.util.Collection<String> covered) {
+        return covered.containsAll(requires(topic));
+    }
 
     /** Criteria for lesson cards created before the exercises were rewritten. */
     private static final java.util.Map<String, String> LEGACY_THEORY_CRITERIA = java.util.Map.ofEntries(
@@ -352,6 +429,84 @@ final class LearningCatalog {
                 dailyPractice(topic)));
     }
 
+    /**
+     * A day of two topics from different areas (2026-12-03: «в каждом дне минимум 2 темы… коллекции и многопоточка,
+     * спринг и sql»): the main one in depth, the second one briefly. Practice goes from easy to hard, and the hard
+     * task only on a topic already studied.
+     */
+    static List<Task> day(MentorState state, LocalDate date, String topic, String pair, Task algorithm) {
+        if (pair == null || pair.isBlank() || pair.equals(topic)) return day(state, date, topic, algorithm);
+        return new java.util.ArrayList<>(List.of(theoryForTopics(topic, pair), algorithm,
+                interview(state, date, topic, pair), dailyPractice(topic, pair, studied(state, topic))));
+    }
+
+    /** Areas of study; a day pairs two different ones. Concurrency is the light second strand, one step a day. */
+    static final String CORE = "Java", CONCURRENCY = "Многопоточность", SPRING = "Spring", SQL = "SQL";
+
+    static String area(String topic) {
+        return switch (topic) {
+            case "threads", "thread-stop", "synchronized", "atomicity", "wait-notify", "locks", "executors",
+                 "completable" -> CONCURRENCY;
+            case "di", "mvc", "dto", "jpa", "transactions", "http-auth", "spring-errors", "mockmvc", "tests" -> SPRING;
+            case "sql", "sql-aggregates", "indexes" -> SQL;
+            default -> CORE;
+        };
+    }
+
+    /** The area that goes best next to this one: Java with concurrency, Spring with SQL. */
+    static String companion(String area) {
+        return switch (area) {
+            case CORE -> CONCURRENCY;
+            case CONCURRENCY -> CORE;
+            case SPRING -> SQL;
+            default -> SPRING;
+        };
+    }
+
+    /** The topics interviews ask most about: they get the long, in-depth theory block as the main topic of a day. */
+    private static final Set<String> DEEP = Set.of("collections", "exceptions", "streams", "sql", "sql-aggregates",
+            "indexes", "di", "mvc", "jpa", "transactions", "http-auth", "tests");
+
+    static boolean deep(String topic) {
+        return DEEP.contains(topic);
+    }
+
+    /** Studied enough for a hard task: demonstrated in a review or marked as known. */
+    static boolean studied(MentorState state, String topic) {
+        var skill = state.skills.get(topic);
+        return state.knownTopics.contains(topic) || skill != null && skill.demonstrated();
+    }
+
+    static final String PAIR_MARK = "\nВторая тема: ";
+    private static final int PAIR_THEORY_MINUTES = 15;
+
+    /** Theory of a two-topic day: the main topic in depth, then a short block on the second one. */
+    static Task theoryForTopics(String main, String pair) {
+        Topic first = topic(main);
+        Topic second = topic(pair);
+        int minutes = (deep(main) ? THEORY_MINUTES : 35) + PAIR_THEORY_MINUTES;
+        var pairReadings = StudyMaterials.readings(pair).stream().limit(2).map(StudyMaterials.Reading::text)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
+        String prompt = first.title() + (deep(main) ? " — подробно" : "") + "." + PAIR_MARK + second.title() + " — коротко."
+                + "\nПорядок: " + (deep(main) ? "около 30 минут" : "около 20 минут") + " на основную тему (видео — по желанию "
+                + "вместо статьи), затем ~10 минут на вторую, остальное — на задание."
+                + EXERCISE_MARK + "1) " + first.exercise() + "\n2) Вторая тема, 2–3 предложения: " + second.question();
+        String criterion = "1) " + first.criterion() + " 2) Короткий ответ по сути: " + second.answerKey()
+                + " Для второй темы хватит верной сути без деталей.";
+        String resource = "Основная тема — " + first.title() + ":\n" + StudyMaterials.forTopic(main)
+                + "\n\nВторая тема — " + second.title() + ":\n" + pairReadings;
+        return new Task("Теория", first.id(), minutes, prompt, criterion, resource, null, null);
+    }
+
+    /** The second topic of a two-topic theory card, or "" for a one-topic card. */
+    static String pairOf(Task theory) {
+        int mark = theory.prompt().indexOf(PAIR_MARK);
+        if (mark < 0) return "";
+        int end = theory.prompt().indexOf(" — коротко.", mark);
+        String title = end < 0 ? "" : theory.prompt().substring(mark + PAIR_MARK.length(), end);
+        return TOPICS.stream().filter(item -> item.title().equals(title)).map(Topic::id).findFirst().orElse("");
+    }
+
     static Task nextAlgorithm(MentorState state, Set<Integer> chosen) {
         return PROBLEMS.stream()
                 .filter(problem -> !state.solved.contains(problem.id()) && chosen.add(problem.id()))
@@ -369,9 +524,10 @@ final class LearningCatalog {
     }
 
     private static final List<String> STUDY_ORDER = List.of(
-            "collections", "interfaces", "exceptions", "atomicity", "sql", "di", "mvc",
-            "dto", "jpa", "transactions", "streams", "http-auth", "tests",
-            "generics", "optional", "executors", "sql-aggregates", "indexes", "spring-errors", "collectors", "mockmvc");
+            "collections", "interfaces", "exceptions",
+            "threads", "thread-stop", "synchronized", "atomicity", "wait-notify", "locks", "executors", "completable",
+            "sql", "di", "mvc", "dto", "jpa", "transactions", "streams", "http-auth", "tests",
+            "generics", "optional", "sql-aggregates", "indexes", "spring-errors", "collectors", "mockmvc");
 
     static List<String> studyTopics() {
         return STUDY_ORDER;
@@ -398,7 +554,7 @@ final class LearningCatalog {
     static Task theoryForTopic(String id) {
         Topic topic = topic(id);
         return new Task("Теория", topic.id(), THEORY_MINUTES,
-                topic.title() + ".\nПорядок: 25 минут на указанные разделы, затем 20 минут на задание."
+                topic.title() + ".\nПорядок: около 25 минут на материалы (видео — по желанию вместо статьи), затем 20 минут на задание."
                         + EXERCISE_MARK + topic.exercise(),
                 topic.criterion(), StudyMaterials.forTopic(topic.id()), null, null);
     }
@@ -411,6 +567,7 @@ final class LearningCatalog {
 
     static String gradingCriterion(Task task) {
         if (Integer.valueOf(347).equals(task.algorithmId())) return TOP_K_CRITERION;
+        if (task.type().equals("Теория") && task.prompt().contains(PAIR_MARK)) return task.criterion();
         if (task.type().equals("Теория") && task.prompt().contains(EXERCISE_MARK) && STUDY_ORDER.contains(task.topic())) {
             Topic topic = topic(task.topic());
             // A card saved before the exercises were rewritten keeps its matching criterion.
@@ -444,6 +601,9 @@ final class LearningCatalog {
             case "Собеседование" -> prompt.startsWith("1) ")
                     ? "Мини-собес, три вопроса:\n" + prompt + "\n\n✍️ Ответь на все три своими словами, можно одним сообщением."
                     : "Вопрос с собеса: " + prompt + "\n\n✍️ Ответь своими словами, как интервьюеру. Можно голосовым.";
+            case "Практика" -> prompt.startsWith("Три задачи")
+                    ? prompt.replace("\nПришли: ", resource + "\n\n✍️ Пришли: ")
+                    : prompt + resource + "\n\n✍️ Пришли: что сделал и как проверил (вывод тестов, ошибку или кусок кода).";
             default -> prompt + resource + "\n\n✍️ Пришли: что сделал и как проверил (вывод тестов, ошибку или кусок кода).";
         };
     }
@@ -497,6 +657,28 @@ final class LearningCatalog {
         return new Task("Собеседование", topic.id(), INTERVIEW_MINUTES, prompt.toString(), criterion.toString(), "", null, null);
     }
 
+    /** Mini interview of a two-topic day: the main topic, the second topic, and one review question. */
+    static Task interview(MentorState state, LocalDate date, String main, String pair) {
+        if (pair == null || pair.isBlank() || pair.equals(main)) return interview(state, date, main);
+        Topic first = topic(main);
+        Topic second = topic(pair);
+        var review = TOPICS.stream().filter(candidate -> state.skills.containsKey(candidate.id()))
+                .filter(candidate -> !candidate.id().equals(main) && !candidate.id().equals(pair))
+                .min(java.util.Comparator.comparing((Topic candidate) -> askedRecently(state, candidate.id(), date))
+                        .thenComparing(candidate -> state.askedOn.getOrDefault(candidate.id(), LocalDate.MIN))
+                        .thenComparing(candidate -> state.skills.get(candidate.id()).reviewOn()));
+        var prompt = new StringBuilder("1) ").append(first.question()).append(" Приведи небольшой пример.")
+                .append("\n2) ").append(second.question());
+        var criterion = new StringBuilder("1) ").append(first.answerKey()).append(" 2) ").append(second.answerKey());
+        review.ifPresent(topic -> {
+            prompt.append("\n3) ").append(topic.question());
+            criterion.append(" 3) ").append(topic.answerKey());
+        });
+        prompt.append("\nОтвечай как на собесе: 2–4 предложения на вопрос, можно голосовым.");
+        criterion.append(" Засчитывай, если по сути верны все ответы; мелкие неточности — нюанс в feedback.");
+        return new Task("Собеседование", first.id(), INTERVIEW_MINUTES, prompt.toString(), criterion.toString(), "", null, null);
+    }
+
     static String nextInterviewTopic(String previous) {
         return STUDY_ORDER.get((STUDY_ORDER.indexOf(previous) + 1) % STUDY_ORDER.size());
     }
@@ -510,57 +692,195 @@ final class LearningCatalog {
 
     static final int T04B_STEPS = PROJECT_STEPS.size();
 
-    private static final java.util.Map<String, String> DAILY_PRACTICE = java.util.Map.ofEntries(
-            java.util.Map.entry("collections", "Напиши метод, который считает частоту слов в строке через HashMap<String, Integer>."
-                    + "\nПришли: код и вывод для строки «a b a c b a»."),
-            java.util.Map.entry("interfaces", "Сделай интерфейс Shape с методом area() и два класса: Circle и Rectangle. "
-                    + "Посчитай сумму площадей списка фигур.\nПришли: код и вывод."),
-            java.util.Map.entry("exceptions", "Напиши parseAge(String), который бросает IllegalArgumentException для не-числа "
-                    + "и отрицательного возраста. Вызови его в try/catch для «25», «abc» и «-3».\nПришли: код и вывод."),
-            java.util.Map.entry("atomicity", "Запусти два потока, каждый делает count++ 100 000 раз над общим int. Выведи итог. "
-                    + "Потом почини через AtomicInteger.\nПришли: оба результата и код."),
-            java.util.Map.entry("sql", "В любой онлайн-песочнице (например db-fiddle.com) создай users и orders, вставь 3 пользователей "
-                    + "и 4 заказа, выполни запрос с LEFT JOIN и COUNT.\nПришли: SQL и результат."),
-            java.util.Map.entry("di", "Без Spring собери вручную GameController(GameService(GameRepository)) через конструкторы "
-                    + "и вызови один метод.\nПришли: код и одну фразу — что из этого сделал бы за тебя Spring."),
-            java.util.Map.entry("mvc", "Сделай в Spring Boot эндпоинт GET /hello?name=…, который возвращает JSON "
-                    + "{\"greeting\": \"Привет, name\"}.\nПришли: код контроллера и ответ curl."),
-            java.util.Map.entry("dto", "Сделай record CreateOrderRequest с @NotNull и @Positive и эндпоинт с @Valid."
-                    + "\nПришли: код и что вернёт запрос с quantity = -1."),
-            java.util.Map.entry("jpa", "Опиши сущность GameEntity (@Entity, @Id типа UUID, поле board) и интерфейс "
-                    + "GameRepository extends CrudRepository.\nПришли: код."),
-            java.util.Map.entry("transactions", "Напиши в сервисе метод transfer(from, to, amount) с @Transactional, который бросает "
-                    + "исключение при нехватке денег.\nПришли: код и что будет с балансами после исключения."),
-            java.util.Map.entry("streams", "Через Stream API посчитай сумму квадратов чётных чисел от 1 до 20."
-                    + "\nПришли: код и результат."),
-            java.util.Map.entry("http-auth", "Отправь curl-запрос с Basic Auth на httpbin.org/basic-auth/user/pass — с верным "
-                    + "и неверным паролем.\nПришли: команды и коды ответов."),
-            java.util.Map.entry("tests", "Напиши isPalindrome(String) и JUnit 5 тест на три случая, включая пустую строку."
-                    + "\nПришли: код метода и теста."),
-            java.util.Map.entry("generics", "Напиши addDefaults(List<? super Integer>), который добавит числа 10 и 20. "
-                    + "Вызови его с List<Integer> и List<Number>.\nПришли: код и вывод обоих списков."),
-            java.util.Map.entry("optional", "Напиши метод показа имени: если имя отсутствует или состоит из пробелов, "
-                    + "верни «Гость» через Optional.filter и orElse.\nПришли: код и вывод для null, пробелов и «Алекс»."),
-            java.util.Map.entry("executors", "Добавь в задачу пула IllegalStateException, обработай ExecutionException и "
-                    + "выведи класс причины.\nПришли: код и вывод."),
-            java.util.Map.entry("sql-aggregates", "Для таблицы payments(category, amount) найди категории с суммой выше 500, "
-                    + "считая только положительные платежи.\nПришли: SQL, 5 строк входных данных и результат."),
-            java.util.Map.entry("indexes", "В PostgreSQL создай таблицу событий с 10 000 строк и повторяющимся user_id. "
-                    + "Сравни EXPLAIN выборки по одному ID до и после индекса.\nПришли: запросы и названия узлов плана."),
-            java.util.Map.entry("spring-errors", "Добавь обработчик для InvalidOrderException с HTTP 400 и кодом INVALID_ORDER. "
-                    + "Проверь на одном тестовом запросе.\nПришли: код и тело ответа."),
-            java.util.Map.entry("collectors", "Собери Map<SKU, количество> из списка позиций заказа через toMap, складывая "
-                    + "количества одинаковых SKU.\nПришли: код и результат для A:2, B:1, A:3."),
-            java.util.Map.entry("mockmvc", "Напиши MockMvc-тест запроса GET /orders/not-a-number при параметре пути типа Long. "
-                    + "Проверь HTTP 400.\nПришли: тест и объяснение, доходит ли запрос до тела метода."));
+    /** Minutes of the daily practice step: three tasks instead of one since 2026-12-03 («практики мало»). */
+    static final int DAILY_PRACTICE_MINUTES = 40;
 
-    /** The fourth step of a daily lesson: a small hands-on task on the day's topic. School 21 lives in its own mode. */
+    /**
+     * Three tasks per topic, easy → medium → harder. They differ from the theory exercise of the same day: on 2026-12-01
+     * the SQL practice repeated the theory query and one answer closed both steps.
+     */
+    private static final java.util.Map<String, List<String>> DAILY_PRACTICE = java.util.Map.ofEntries(
+            practice("collections",
+                    "Посчитай частоту слов в строке «a b a c b a» через HashMap<String, Integer> и merge. Выведи мапу.",
+                    "Найди первый неповторяющийся символ в строке «swiss» через LinkedHashMap. Почему не подойдёт обычный HashMap?",
+                    "Сгруппируй слова «apple, avocado, banana, blueberry, cherry» по первой букве в Map<Character, List<String>> "
+                            + "через computeIfAbsent. Выведи результат."),
+            practice("interfaces",
+                    "Интерфейс Shape с методом area() и классы Circle и Rectangle. Посчитай сумму площадей списка фигур.",
+                    "Добавь в Shape default-метод describe(), который возвращает «Фигура площадью X». Переопредели его в одном из классов.",
+                    "Абстрактный класс Animal с полем name, конструктором и абстрактным sound(); интерфейс Pet с default-методом play(). "
+                            + "Класс Dog extends Animal implements Pet. Вызови все методы."),
+            practice("exceptions",
+                    "Напиши parseAge(String), который бросает IllegalArgumentException для не-числа и отрицательного возраста. "
+                            + "Вызови его в try/catch для «25», «abc» и «-3».",
+                    "Своё checked-исключение InsufficientFundsException. Метод withdraw(balance, amount) объявляет его в throws; "
+                            + "поймай его в main и выведи сообщение.",
+                    "Класс Resource implements AutoCloseable печатает «открыт» и «закрыт». В try-with-resources брось внутри "
+                            + "исключение и поймай его. Покажи порядок вывода: что раньше — close или catch?"),
+            practice("threads",
+                    "Запусти 3 потока лямбдами, каждый печатает своё имя через Thread.currentThread().getName(). "
+                            + "Пришли вывод двух запусков: почему порядок разный?",
+                    "Посчитай сумму чисел от 1 до 1 000 000 двумя потоками: каждый считает свою половину в свою переменную, "
+                            + "main ждёт оба через join и складывает.",
+                    "Поток-демон печатает «тик» каждые 200 мс, обычный поток работает 1 секунду. Что станет с демоном, когда "
+                            + "закончатся main и обычный поток? Проверь и объясни."),
+            practice("thread-stop",
+                    "Поток засыпает на sleep(10_000). Прерви его через 500 мс и выведи, сколько он реально проспал.",
+                    "Поток-счётчик крутится в while (!Thread.currentThread().isInterrupted()) без sleep. Останови его через 100 мс "
+                            + "и выведи значение счётчика.",
+                    "Запусти 10 000 виртуальных потоков через Thread.ofVirtual().start(): каждый спит 100 мс и пишет 1 в свою "
+                            + "ячейку массива. Дождись всех через join, выведи сумму и время. Почему не 1000 секунд?"),
+            practice("synchronized",
+                    "Банковский счёт: synchronized deposit и withdraw. Два потока делают по 1000 пополнений на 1, третий — "
+                            + "500 снятий по 1. Итог должен быть 1500.",
+                    "Перепиши Counter на synchronized-блок с отдельным объектом-замком private final Object lock. "
+                            + "Когда блок лучше, чем synchronized на весь метод?",
+                    "Проверь опытом и объясни: synchronized-метод a() вызывает synchronized b() того же объекта — зависнет ли? "
+                            + "И блокируют ли друг друга static synchronized и обычный synchronized метод одного класса?"),
+            practice("atomicity",
+                    "Флаг остановки: поток крутится в while (running) без sleep, main через 100 мс ставит running = false. "
+                            + "Сначала без volatile, потом с volatile. Что изменилось?",
+                    "Счётчик посещений на AtomicInteger: 4 потока по 25 000 incrementAndGet(). Итог должен быть 100 000.",
+                    "Максимум через compareAndSet: 4 потока пишут случайные числа в AtomicInteger max и оставляют наибольшее "
+                            + "(цикл get → compareAndSet). Сравни с max(), посчитанным обычным циклом."),
+            practice("wait-notify",
+                    "Пинг-понг: два потока по очереди печатают «пинг» и «понг» по 5 раз через wait/notify на общем объекте.",
+                    "Производитель и потребитель на ArrayBlockingQueue(3): производитель кладёт 10 чисел, потребитель забирает "
+                            + "и печатает. Почему здесь не нужны synchronized и wait?",
+                    "Три потока печатают A, B и C строго по очереди 3 раза (ABCABCABC) через общий монитор и поле «чья очередь»."),
+            practice("locks",
+                    "Счётчик на ReentrantLock: lock перед try, unlock в finally. Два потока по 10 000 увеличений, итог 20 000.",
+                    "tryLock: поток пытается взять занятую блокировку через tryLock(100, TimeUnit.MILLISECONDS) и при неудаче "
+                            + "печатает «занято, попробую позже».",
+                    "Воспроизведи deadlock двумя потоками и двумя Lock, потом исправь одинаковым порядком захвата. "
+                            + "Пришли оба варианта и что происходит в каждом."),
+            practice("executors",
+                    "Пул Executors.newFixedThreadPool(3) выполняет 6 задач, каждая печатает имя потока. Закрой пул. "
+                            + "Почему разных имён только три?",
+                    "invokeAll: 5 Callable, каждый считает квадрат своего числа. Собери сумму через Future.get().",
+                    "Задача в пуле бросает IllegalStateException. Обработай ExecutionException, выведи класс причины и закрой пул "
+                            + "даже при ошибке (finally или try-with-resources для ExecutorService в Java 21)."),
+            practice("completable",
+                    "supplyAsync возвращает строку, thenApply переводит её в верхний регистр, thenAccept печатает. В конце join.",
+                    "Задача в supplyAsync бросает исключение. Обработай его через exceptionally со значением по умолчанию, "
+                            + "а потом то же через handle.",
+                    "Три «запроса» с задержкой 100, 200 и 300 мс параллельно: через allOf дождись всех и собери результаты "
+                            + "в список, через anyOf выведи самый быстрый."),
+            practice("sql",
+                    "Для users и orders выполни INNER JOIN и LEFT JOIN. Пришли оба результата: куда пропал пользователь без заказов?",
+                    "orders(id, user_id, amount): сумма заказов каждого пользователя, у кого заказов нет — 0 (через COALESCE).",
+                    "Найди пользователей без единого заказа двумя способами: LEFT JOIN … WHERE o.id IS NULL и NOT EXISTS."),
+            practice("di",
+                    "Без Spring собери вручную GameController(GameService(GameRepository)) через конструкторы и вызови один метод.",
+                    "Интерфейс NotificationSender и две реализации — Email и Sms. Сервис получает интерфейс через конструктор; "
+                            + "в main подставь обе по очереди. Чем это помогает тестам?",
+                    "В Spring два бина одного интерфейса дают NoUniqueBeanDefinitionException. Исправь через @Primary или @Qualifier. "
+                            + "Нет проекта под рукой — пришли код и объясни, где упадёт."),
+            practice("mvc",
+                    "GET /hello?name=… возвращает JSON {\"greeting\": \"Привет, name\"}. Пришли код и ответ curl.",
+                    "GET /users/{id} через @PathVariable; для id больше 100 вернуть 404 через ResponseEntity.notFound().",
+                    "POST /users с @RequestBody record CreateUser(name, age) возвращает 201 Created и тело с присвоенным id "
+                            + "(хранить в Map в памяти)."),
+            practice("dto",
+                    "record CreateOrderRequest с @NotNull и @Positive и эндпоинт с @Valid. Что вернёт запрос с quantity = -1?",
+                    "Вложенный DTO Address внутри CreateUser: покажи, что без @Valid на поле вложенный объект не проверяется, и исправь.",
+                    "Обработчик MethodArgumentNotValidException возвращает JSON вида {\"поле\": \"сообщение\"} для всех ошибок сразу."),
+            practice("jpa",
+                    "Сущность Book (@Id UUID, title, author) и BookRepository extends CrudRepository. Сохрани книгу и найди по id.",
+                    "Добавь методы по имени findByAuthor(String) и findByTitleContainingIgnoreCase(String) и покажи вызов.",
+                    "Связь Author 1→N Book через @OneToMany и @ManyToOne. На какой стороне внешний ключ и что значит mappedBy?"),
+            practice("transactions",
+                    "В psql: BEGIN, два UPDATE перевода денег, ROLLBACK — покажи, что балансы не изменились. Потом то же с COMMIT.",
+                    "Сервис transfer(from, to, amount) с @Transactional бросает исключение при нехватке денег. Что с балансами и почему?",
+                    "Ловушка self-invocation: публичный метод без @Transactional вызывает this.transfer() с @Transactional. "
+                            + "Почему транзакции нет? Исправь, вынеся метод в другой бин."),
+            practice("streams",
+                    "Через Stream API посчитай сумму квадратов чётных чисел от 1 до 20.",
+                    "Из списка строк найди самую длинную (max с Comparator) и среднюю длину (mapToInt и average).",
+                    "Из List<List<Integer>> получи отсортированный список уникальных чисел через flatMap, distinct и sorted."),
+            practice("http-auth",
+                    "curl с Basic Auth на httpbin.org/basic-auth/user/pass — с верным и неверным паролем. Пришли команды и коды ответов.",
+                    "Закодируй «admin:secret» в Base64 на Java (Base64.getEncoder()) и декодируй обратно. Почему это не шифрование?",
+                    "Набросай SecurityFilterChain: /public/** без логина, остальное authenticated, httpBasic. "
+                            + "Какие коды вернут /public/ping и /orders без логина?"),
+            practice("tests",
+                    "Напиши isPalindrome(String) и JUnit 5 тест на три случая, включая пустую строку.",
+                    "Тест через assertThrows: divide(1, 0) бросает ArithmeticException.",
+                    "@ParameterizedTest с @CsvSource для discount(sum): 999 → 0, 1000 → 100, 5000 → 500."),
+            practice("generics",
+                    "Обобщённый класс Box<T> с get и set. Создай Box<String> и Box<Integer>.",
+                    "Обобщённый метод <T extends Comparable<T>> T max(List<T>). Вызови его для чисел и для строк.",
+                    "addDefaults(List<? super Integer>) добавляет 10 и 20. Вызови с List<Integer> и List<Number>. "
+                            + "Почему в List<? extends Number> добавить нельзя?"),
+            practice("optional",
+                    "Показ имени: если имя null или из пробелов — «Гость» через Optional.filter и orElse. Проверь null, «   » и «Алекс».",
+                    "findUser(id) возвращает Optional<User>. Получи длину email через map, по умолчанию 0, без get().",
+                    "Разница orElse и orElseGet: дорогой метод defaultName() печатает «вызван». Вызови оба для непустого Optional."),
+            practice("sql-aggregates",
+                    "payments(category, amount): категории с суммой больше 500, считая только положительные платежи.",
+                    "orders(created_at, amount): по каждому месяцу (date_trunc) число заказов и средний чек.",
+                    "Пользователи, у которых средний чек выше общего среднего по всем заказам (подзапрос в HAVING)."),
+            practice("indexes",
+                    "Таблица events на 10 000 строк через generate_series. EXPLAIN поиска по user_id до и после индекса.",
+                    "Составной индекс (user_id, created_at): какой запрос его использует — по user_id или только по created_at? "
+                            + "Проверь через EXPLAIN.",
+                    "Запрос, где индекс не работает: WHERE lower(email) = … Исправь функциональным индексом и покажи EXPLAIN."),
+            practice("spring-errors",
+                    "InvalidOrderException → HTTP 400 с кодом INVALID_ORDER через @ExceptionHandler.",
+                    "@RestControllerAdvice с общим форматом {\"code\", \"message\"}: OrderNotFoundException → 404, "
+                            + "любое другое Exception → 500.",
+                    "В тот же advice добавь MethodArgumentNotValidException → 400 со списком полей с ошибками."),
+            practice("collectors",
+                    "Map<SKU, количество> через toMap со слиянием для позиций A:2, B:1, A:3.",
+                    "groupingBy по длине слова → Map<Integer, List<String>>, затем то же с counting().",
+                    "partitioningBy: чётные и нечётные числа 1..10. И joining слов через «, » с префиксом [ и суффиксом ]."),
+            practice("mockmvc",
+                    "MockMvc-тест GET /orders/not-a-number, где параметр пути — Long. Проверь HTTP 400.",
+                    "@WebMvcTest для GET /orders/42 с заглушкой сервиса (@MockitoBean): status 200 и jsonPath(\"$.id\").",
+                    "POST /orders с невалидным телом → 400, и проверь через verify(service, never()), что сервис не вызывался."));
+
+    private static java.util.Map.Entry<String, List<String>> practice(String topic, String easy, String medium, String hard) {
+        return java.util.Map.entry(topic, List.of(easy, medium, hard));
+    }
+
+    static final String PRACTICE_CRITERION = "Три задачи по нарастающей. Зачёт, когда есть все три: код и вывод или "
+            + "объяснение. Мелкие недочёты — нюанс в разборе, не повод для доработки. Если задачи нет или она неверна по сути — "
+            + "на доработку: назови, какие именно; уже верные переделывать не надо.";
+
+    /** The fourth step of a daily lesson: three hands-on tasks on the day's topic. School 21 lives in its own mode. */
     static Task dailyPractice(String topic) {
-        String prompt = DAILY_PRACTICE.getOrDefault(topic,
-                "Возьми сегодняшнюю тему, напиши минимальный Java-пример и проверь один граничный случай.\nПришли: код и вывод.");
-        return new Task("Практика", "practice-" + topic, PRACTICE_MINUTES, prompt,
-                "Код решает задачу и есть результат запуска или вывод. Мелкие недочёты — нюанс в разборе, не повод для доработки.",
-                "", null, null);
+        List<String> tasks = DAILY_PRACTICE.get(topic);
+        if (tasks == null) {
+            return new Task("Практика", "practice-" + topic, PRACTICE_MINUTES,
+                    "Возьми сегодняшнюю тему, напиши минимальный Java-пример и проверь один граничный случай.\nПришли: код и вывод.",
+                    "Код решает задачу и есть результат запуска или вывод. Мелкие недочёты — нюанс в разборе, не повод для доработки.",
+                    "", null, null);
+        }
+        String prompt = "Три задачи по нарастающей, ~" + DAILY_PRACTICE_MINUTES + " мин:\n"
+                + "1) Разминка. " + tasks.get(0) + "\n"
+                + "2) Посложнее. " + tasks.get(1) + "\n"
+                + "3) Со звёздочкой. " + tasks.get(2) + "\n"
+                + "Пришли: код и вывод каждой (можно одним сообщением).";
+        return new Task("Практика", "practice-" + topic, DAILY_PRACTICE_MINUTES, prompt, PRACTICE_CRITERION, "", null, null);
+    }
+
+    /**
+     * Practice of a two-topic day, easy to hard: a warm-up on each topic, then a harder one on the main topic. The
+     * hardest («со звёздочкой») only when the main topic is already studied; a new topic stops at the medium one.
+     */
+    static Task dailyPractice(String main, String pair, boolean mainStudied) {
+        List<String> first = DAILY_PRACTICE.get(main);
+        List<String> second = pair == null ? null : DAILY_PRACTICE.get(pair);
+        if (first == null || second == null || pair.equals(main)) return dailyPractice(main);
+        String prompt = "Три задачи по нарастающей, ~" + DAILY_PRACTICE_MINUTES + " мин:\n"
+                + "1) Разминка, " + topicTitle(pair) + ". " + second.get(0) + "\n"
+                + (mainStudied
+                        ? "2) Посложнее, " + topicTitle(main) + ". " + first.get(1) + "\n"
+                                + "3) Со звёздочкой, " + topicTitle(main) + ". " + first.get(2) + "\n"
+                        : "2) Разминка, " + topicTitle(main) + ". " + first.get(0) + "\n"
+                                + "3) Посложнее, " + topicTitle(main) + ". " + first.get(1) + "\n")
+                + "Пришли: код и вывод каждой (можно одним сообщением).";
+        return new Task("Практика", "practice-" + main, DAILY_PRACTICE_MINUTES, prompt, PRACTICE_CRITERION, "", null, null);
     }
 
     static Task practice(Project project, int step) {

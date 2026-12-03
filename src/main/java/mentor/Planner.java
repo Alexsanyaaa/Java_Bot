@@ -45,13 +45,26 @@ final class Planner {
     }
 
     record PlanSlot(long id, Instant start, LocalDate day, String topic, String algorithm) {}
-    record PlanTopic(String id, String title, String status, LocalDate lastLesson, boolean required) {}
+    record PlanTopic(String id, String title, String status, LocalDate lastLesson, boolean required,
+                     List<String> requires) {}
+    /** {@code covered}: topic ids already learned or scheduled before the first slot; a slot's topic needs its base there. */
     record PlanRequest(List<PlanSlot> slots, List<PlanTopic> candidates, List<String> mastered,
-                       List<String> scheduled) {
+                       List<String> scheduled, List<String> covered) {
         boolean allows(List<String> topics) {
             return topics.size() == slots.size() && new HashSet<>(topics).size() == topics.size()
                     && candidates.stream().map(PlanTopic::id).toList().containsAll(topics)
-                    && candidates.stream().filter(PlanTopic::required).allMatch(topic -> topics.contains(topic.id()));
+                    && candidates.stream().filter(PlanTopic::required).allMatch(topic -> topics.contains(topic.id()))
+                    && inOrder(topics);
+        }
+
+        /** Every topic comes after its prerequisites: Thread before synchronized, synchronized before locks. */
+        boolean inOrder(List<String> topics) {
+            var known = new HashSet<>(covered);
+            for (String topic : topics) {
+                if (!LearningCatalog.ready(topic, known)) return false;
+                known.add(topic);
+            }
+            return true;
         }
     }
 
@@ -61,12 +74,69 @@ final class Planner {
             return lastLesson.containsKey(topic) ? 1 : 0;
         }
 
+        /** Candidates for the main topic of a day; concurrency comes only as the second topic (2026-12-03). */
         List<String> options(Set<String> reserved) {
             return LearningCatalog.studyTopics().stream().filter(topic -> !reserved.contains(topic))
+                    .filter(topic -> !LearningCatalog.area(topic).equals(LearningCatalog.CONCURRENCY))
                     .sorted(Comparator.comparingInt(this::priority)
                             .thenComparing(topic -> lastLesson.getOrDefault(topic, LocalDate.MIN)))
                     .toList();
         }
+
+        /** Like {@link #options(Set)}, but only topics whose prerequisites are in {@code covered}. */
+        List<String> options(Set<String> reserved, Set<String> covered) {
+            return options(reserved).stream().filter(topic -> LearningCatalog.ready(topic, covered)).toList();
+        }
+    }
+
+    /** A lesson nobody has touched yet: its topic can still change, even if the card was already shown. */
+    private static boolean untouched(Lesson lesson) {
+        return !lesson.paused && lesson.accepted == 0 && lesson.done.isEmpty() && lesson.pending == null
+                && lesson.hints == 0 && lesson.lastAttempt.isEmpty() && lesson.tasks.size() == 4;
+    }
+
+    /**
+     * Topics the student has before {@code day}: demonstrated or read, plus earlier lessons — upcoming ones count as
+     * planned, past ones only if some step was done.
+     */
+    private static Set<String> coveredBefore(MentorState state, LocalDate day, TopicHistory history, Instant now) {
+        var covered = new HashSet<>(history.mastered());
+        for (var lesson : state.lessons) {
+            if (lesson.paused || lesson.tasks.isEmpty() || !date(state, lesson.start).isBefore(day)) continue;
+            if (lesson.end().isAfter(now) || !lesson.done.isEmpty() || lesson.accepted > 0) {
+                covered.add(lesson.tasks.getFirst().topic());
+                String pair = LearningCatalog.pairOf(lesson.tasks.getFirst());
+                if (!pair.isEmpty()) covered.add(pair);
+            }
+        }
+        return covered;
+    }
+
+    /**
+     * The second, lighter topic of a day, from another area: new before known, the companion area (Java with
+     * concurrency, Spring with SQL) or the concurrency ladder before the rest, earlier in the study order first. Never one already planned.
+     */
+    private static String pairFor(MentorState state, LocalDate day, String main, long lessonId, Instant now) {
+        var history = topicHistory(state, date(state, now));
+        var covered = coveredBefore(state, day, history, now);
+        var taken = reservedTopics(state, now, Set.of(lessonId));
+        String area = LearningCatalog.area(main);
+        String companion = LearningCatalog.companion(area);
+        return LearningCatalog.studyTopics().stream()
+                .filter(topic -> !topic.equals(main) && !LearningCatalog.area(topic).equals(area) && !taken.contains(topic))
+                .filter(topic -> !covered.contains(topic) || history.mastered().contains(topic))
+                .filter(topic -> LearningCatalog.ready(topic, covered))
+                .min(Comparator.comparingInt(history::priority)
+                        .thenComparingInt(topic -> LearningCatalog.area(topic).equals(companion)
+                                || LearningCatalog.area(topic).equals(LearningCatalog.CONCURRENCY) ? 0 : 1)
+                        .thenComparing(topic -> history.lastLesson().getOrDefault(topic, LocalDate.MIN))
+                        .thenComparingInt(LearningCatalog.studyTopics()::indexOf))
+                .orElse("");
+    }
+
+    /** All four steps of a day on {@code main} plus its second topic; the algorithm stays. */
+    static List<Task> dayTasks(MentorState state, long lessonId, LocalDate day, String main, Task algorithm, Instant now) {
+        return LearningCatalog.day(state, day, main, pairFor(state, day, main, lessonId, now), algorithm);
     }
 
     private static TopicHistory topicHistory(MentorState state, LocalDate today) {
@@ -99,13 +169,17 @@ final class Planner {
             LocalDate day = date(state, lesson.start);
             if (!day.isBefore(today.minusDays(6)) && !day.isAfter(today.plusDays(6))) {
                 topics.add(lesson.tasks.getFirst().topic());
+                String pair = LearningCatalog.pairOf(lesson.tasks.getFirst());
+                if (!pair.isEmpty()) topics.add(pair);
             }
         }
         return topics;
     }
 
-    private static String nextTopic(TopicHistory history, Set<String> reserved) {
-        var options = history.options(reserved);
+    private static String nextTopic(TopicHistory history, Set<String> reserved, Set<String> covered) {
+        var options = history.options(reserved, covered);
+        if (!options.isEmpty()) return options.getFirst();
+        options = history.options(Set.of(), covered);
         if (!options.isEmpty()) return options.getFirst();
         return history.options(Set.of()).getFirst();
     }
@@ -130,11 +204,31 @@ final class Planner {
             if (options.isEmpty()) continue;
             String replacement = options.getFirst();
             if (duplicate || history.priority(replacement) < history.priority(current)) {
-                lesson.tasks = LearningCatalog.day(state, date(state, lesson.start), replacement, lesson.tasks.get(1));
+                lesson.tasks = dayTasks(state, lesson.id, date(state, lesson.start), replacement, lesson.tasks.get(1), now);
                 lesson.aiPlanned = false;
                 assigned.add(replacement);
                 if (!duplicate) assigned.remove(current);
             }
+        }
+        // Prerequisites: a lesson whose base is not covered yet (executors before Thread) gets the next ready topic.
+        for (var lesson : upcoming.stream().sorted(Comparator.comparing((Lesson item) -> item.start)).toList()) {
+            String current = lesson.tasks.getFirst().topic();
+            LocalDate day = date(state, lesson.start);
+            var covered = coveredBefore(state, day, history, now);
+            if (!untouched(lesson) || !LearningCatalog.studyTopics().contains(current)) continue;
+            String pair = LearningCatalog.pairOf(lesson.tasks.getFirst());
+            boolean mainReady = LearningCatalog.ready(current, covered)
+                    && !LearningCatalog.area(current).equals(LearningCatalog.CONCURRENCY);
+            if (mainReady && (pair.isEmpty() || LearningCatalog.ready(pair, covered))) continue;
+            String main = current;
+            if (!mainReady) {
+                var options = history.options(reservedTopics(state, now, Set.of(lesson.id)), covered);
+                if (options.isEmpty()) continue;
+                main = options.getFirst();
+            }
+            lesson.tasks = dayTasks(state, lesson.id, day, main, lesson.tasks.get(1), now);
+            lesson.aiPlanned = false;
+            lesson.position = 0;
         }
     }
 
@@ -150,17 +244,38 @@ final class Planner {
             return new PlanSlot(lesson.id, lesson.start, date(state, lesson.start), lesson.tasks.getFirst().topic(),
                     lesson.tasks.get(1).prompt().split("\\. ", 2)[0]);
         }).toList();
-        if (slots.isEmpty()) return new PlanRequest(List.of(), List.of(), List.of(), List.of());
-        var options = history.options(reservedTopics(state, now, excluded));
-        if (options.size() < slots.size()) return new PlanRequest(List.of(), List.of(), List.of(), List.of());
+        var empty = new PlanRequest(List.of(), List.of(), List.of(), List.of(), List.of());
+        if (slots.isEmpty()) return empty;
+        var covered = new HashSet<>(coveredBefore(state, slots.getFirst().day(), history, now));
+        // Topics reachable within the slots: each step may build on the one before (Thread → synchronized → locks).
+        var reachable = new HashSet<>(covered);
+        var all = history.options(reservedTopics(state, now, excluded));
+        for (int step = 0; step < slots.size(); step++) {
+            reachable.addAll(all.stream().filter(topic -> LearningCatalog.ready(topic, reachable)).toList());
+        }
+        var options = all.stream().filter(reachable::contains).toList();
+        if (options.size() < slots.size()) return empty;
         int maximumPriority = history.priority(options.get(slots.size() - 1));
+        // A ladder already started (its base is planned but not mastered yet) continues right away.
+        var request = planRequest(state, now, history, slots, options, maximumPriority, covered, excluded, true);
+        return request != null ? request
+                : java.util.Objects.requireNonNullElse(
+                        planRequest(state, now, history, slots, options, maximumPriority, covered, excluded, false), empty);
+    }
+
+    private static PlanRequest planRequest(MentorState state, Instant now, TopicHistory history, List<PlanSlot> slots,
+                                           List<String> options, int maximumPriority, Set<String> covered,
+                                           Set<Long> excluded, boolean continueLadders) {
+        LocalDate today = date(state, now);
         var candidates = options.stream().filter(id -> history.priority(id) <= maximumPriority).map(id -> {
             var skill = state.skills.get(id);
             String status = history.mastered().contains(id) ? "знакомая тема"
                     : skill != null ? "есть пробел, повтор с " + skill.reviewOn()
                     : history.lastLesson().containsKey(id) ? "была назначена, зачёта нет" : "новая тема";
             return new PlanTopic(id, LearningCatalog.topicTitle(id), status, history.lastLesson().get(id),
-                    history.priority(id) < maximumPriority);
+                    history.priority(id) < maximumPriority || continueLadders && LearningCatalog.requires(id).stream()
+                            .anyMatch(base -> covered.contains(base) && !history.mastered().contains(base)),
+                    LearningCatalog.requires(id));
         }).toList();
         var mastered = LearningCatalog.studyTopics().stream().filter(history.mastered()::contains)
                 .map(LearningCatalog::topicTitle).toList();
@@ -169,7 +284,12 @@ final class Planner {
                         && !date(state, lesson.start).isAfter(today.plusDays(6)))
                 .sorted(Comparator.comparing(lesson -> lesson.start))
                 .map(lesson -> date(state, lesson.start) + " " + lesson.tasks.getFirst().topic()).toList();
-        return new PlanRequest(slots, candidates, mastered, scheduled);
+        var request = new PlanRequest(slots, candidates, mastered, scheduled,
+                LearningCatalog.studyTopics().stream().filter(covered::contains).toList());
+        // Required topics must fit in an order that respects prerequisites, otherwise no plan could pass.
+        var required = candidates.stream().filter(PlanTopic::required).map(PlanTopic::id).toList();
+        return required.size() > slots.size() || !request.inOrder(required.stream()
+                .sorted(Comparator.comparingInt(LearningCatalog.studyTopics()::indexOf)).toList()) ? null : request;
     }
 
     boolean applyPlan(MentorState state, Instant now, PlanRequest request, List<String> topics) {
@@ -177,7 +297,7 @@ final class Planner {
         for (int i = 0; i < topics.size(); i++) {
             var slot = request.slots().get(i);
             var lesson = byId(state, slot.id());
-            lesson.tasks = LearningCatalog.day(state, slot.day(), topics.get(i), lesson.tasks.get(1));
+            lesson.tasks = dayTasks(state, lesson.id, slot.day(), topics.get(i), lesson.tasks.get(1), now);
             lesson.aiPlanned = true;
         }
         return true;
@@ -189,6 +309,7 @@ final class Planner {
         state.flexible = true;
         state.draft.clear();
         state.lessons.clear();
+        state.curriculumVersion = 5;
         state.projects.replaceAll(project -> project.closed() ? project : new Project(project.id(), project.name(),
                 project.description(), project.cloneUrl(), project.deadline(), false, 0));
         state.feedbackQueue.clear();
@@ -230,9 +351,9 @@ final class Planner {
             lesson.id = ++id;
             lesson.start = at(state, day, DAY_START);
             lesson.flexibleEnd = at(state, day.plusDays(1), DAY_START);
-            String topic = nextTopic(history, topics);
+            String topic = nextTopic(history, topics, coveredBefore(state, day, history, now));
             topics.add(topic);
-            lesson.tasks = LearningCatalog.day(state, day, topic, LearningCatalog.nextAlgorithm(state, problems));
+            lesson.tasks = dayTasks(state, lesson.id, day, topic, LearningCatalog.nextAlgorithm(state, problems), now);
             state.lessons.add(lesson);
             added = true;
         }
@@ -311,9 +432,9 @@ final class Planner {
             Lesson lesson = new Lesson();
             lesson.id = ++nextId;
             lesson.start = start;
-            String topic = nextTopic(history, topics);
+            String topic = nextTopic(history, topics, coveredBefore(state, day, history, now));
             topics.add(topic);
-            lesson.tasks = LearningCatalog.day(state, day, topic, LearningCatalog.nextAlgorithm(state, chosen));
+            lesson.tasks = dayTasks(state, lesson.id, day, topic, LearningCatalog.nextAlgorithm(state, chosen), now);
             state.lessons.add(lesson);
             created++;
         }
@@ -331,7 +452,9 @@ final class Planner {
         state.lessons.stream().filter(lesson -> !lesson.paused && lesson.end().isAfter(now)).forEach(lesson -> {
             int last = lesson.tasks.size() - 1;
             if (lesson.stepDone(last) || lesson.position == last && (lesson.started || lesson.pending != null)) return;
-            lesson.tasks.set(last, LearningCatalog.dailyPractice(lesson.tasks.getFirst().topic()));
+            String main = lesson.tasks.getFirst().topic();
+            lesson.tasks.set(last, LearningCatalog.dailyPractice(main, LearningCatalog.pairOf(lesson.tasks.getFirst()),
+                    LearningCatalog.studied(state, main)));
         });
     }
 
@@ -484,36 +607,50 @@ final class Planner {
     }
 
     private void updateCurriculum(MentorState state, Instant now) {
-        if (state.curriculumVersion < 4) {
-            // v3: exercises say what to send; v4: threads basics before volatile. Refresh cards not started yet.
+        if (state.curriculumVersion >= 5) return;
+        if (state.curriculumVersion < 2) {
             for (Lesson lesson : state.lessons) {
                 if (lesson.started || lesson.paused || !lesson.end().isAfter(now)) continue;
-                Task theory = lesson.tasks.getFirst();
-                if (theory.type().equals("Теория") && !LearningCatalog.isPlaylist(theory)
-                        && !StudyMaterials.readings(theory.topic()).isEmpty()) {
-                    lesson.tasks.set(0, LearningCatalog.theoryForTopic(theory.topic()));
-                }
+                Task previous = lesson.tasks.getFirst();
+                Task theory = StudyMaterials.readings(previous.topic()).isEmpty() || LearningCatalog.isPlaylist(previous)
+                        ? LearningCatalog.theory(Math.toIntExact(lesson.id - 1))
+                        : LearningCatalog.theoryForTopic(previous.topic());
+                Task algorithm = lesson.tasks.get(1);
+                lesson.tasks.set(0, theory);
+                lesson.tasks.set(1, new Task(algorithm.type(), algorithm.topic(), LearningCatalog.ALGORITHM_MINUTES, algorithm.prompt(),
+                        algorithm.criterion(), algorithm.resource(), algorithm.projectId(), algorithm.algorithmId()));
+                lesson.tasks.set(2, LearningCatalog.interview(state, date(state, lesson.start), theory.topic()));
             }
         }
-        if (state.curriculumVersion >= 2) {
-            state.curriculumVersion = Math.max(state.curriculumVersion, 4);
-            return;
-        }
-        for (Lesson lesson : state.lessons) {
-            if (lesson.started || lesson.paused || !lesson.end().isAfter(now)) {
+        // v5 (2026-12-03): Russian readings; two topics a day with the concurrency ladder as the second one; three
+        // practice tasks easy to hard. Untouched lessons get topics again in date order; others keep their topic.
+        // (v3/v4 only refreshed theory of cards not started yet; v5 covers that too.)
+        LocalDate today = date(state, now);
+        var history = topicHistory(state, today);
+        var open = state.lessons.stream().filter(lesson -> !lesson.paused && lesson.end().isAfter(now)
+                && !lesson.tasks.isEmpty()).sorted(Comparator.comparing((Lesson lesson) -> lesson.start)).toList();
+        for (var lesson : open) {
+            LocalDate day = date(state, lesson.start);
+            if (untouched(lesson) && !day.isBefore(today) && !LearningCatalog.isPlaylist(lesson.tasks.getFirst())) {
+                // Later untouched days are planned again right after this one: their old topics are free.
+                var replanned = new HashSet<Long>(Set.of(lesson.id));
+                open.stream().filter(other -> date(state, other.start).isAfter(day) && untouched(other))
+                        .forEach(other -> replanned.add(other.id));
+                var reserved = reservedTopics(state, now, replanned);
+                String topic = nextTopic(history, reserved, coveredBefore(state, day, history, now));
+                lesson.tasks = dayTasks(state, lesson.id, day, topic, lesson.tasks.get(1), now);
+                lesson.aiPlanned = false;
+                lesson.position = 0;
                 continue;
             }
-            Task previous = lesson.tasks.getFirst();
-            Task theory = StudyMaterials.readings(previous.topic()).isEmpty() || LearningCatalog.isPlaylist(previous)
-                    ? LearningCatalog.theory(Math.toIntExact(lesson.id - 1))
-                    : LearningCatalog.theoryForTopic(previous.topic());
-            Task algorithm = lesson.tasks.get(1);
-            lesson.tasks.set(0, theory);
-            lesson.tasks.set(1, new Task(algorithm.type(), algorithm.topic(), LearningCatalog.ALGORITHM_MINUTES, algorithm.prompt(),
-                    algorithm.criterion(), algorithm.resource(), algorithm.projectId(), algorithm.algorithmId()));
-            lesson.tasks.set(2, LearningCatalog.interview(state, date(state, lesson.start), theory.topic()));
+            Task theory = lesson.tasks.getFirst();
+            boolean answering = lesson.pending != null && lesson.position == 0;
+            if (!lesson.stepDone(0) && !answering && theory.type().equals("Теория") && !theory.prompt().contains(LearningCatalog.PAIR_MARK)
+                    && !LearningCatalog.isPlaylist(theory) && !StudyMaterials.readings(theory.topic()).isEmpty()) {
+                lesson.tasks.set(0, LearningCatalog.theoryForTopic(theory.topic()));
+            }
         }
-        state.curriculumVersion = 4;
+        state.curriculumVersion = 5;
         refreshProjects(state, now);
     }
 

@@ -64,6 +64,7 @@ class ProductionCopyDryRunTest {
                 .append('/').append(lesson.tasks.size()).append(" started=").append(lesson.started)
                 .append(" pending=").append(lesson.pending != null).append(" carried=").append(lesson.carried)
                 .append(" strict=").append(lesson.strict).append(" theory=").append(lesson.tasks.getFirst().topic())
+                .append(LearningCatalog.pairOf(lesson.tasks.getFirst()).isEmpty() ? "" : " + " + LearningCatalog.pairOf(lesson.tasks.getFirst()))
                 .append('\n'));
         text.append("conversation=").append(state.conversation.size()).append(" evaluatedDays=")
                 .append(state.evaluatedDays).append('\n');
