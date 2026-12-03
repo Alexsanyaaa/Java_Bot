@@ -44,6 +44,12 @@ final class MentorModel {
     private static final Pattern THINKING = Pattern.compile("(?s)<think>.*?</think>");
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+    /**
+     * Gemini refuses the server's country («User location is not supported», 2026-12-03). With LLM_GEMINI_PROXY
+     * (host:port of an HTTP proxy, on the server the local Cloudflare WARP at 127.0.0.1:40000) only Gemini calls go
+     * through it; everything else stays direct.
+     */
+    private HttpClient geminiHttp = http;
     private final ObjectMapper json;
     private final String base;
     private String transcriptionModel = "";
@@ -71,6 +77,14 @@ final class MentorModel {
                 env.get("LLM_API_KEY"));
         model.geminiBase = env.get("LLM_GEMINI_BASE", model.geminiBase);
         model.geminiKey = env.get("GEMINI_API_KEY");
+        String proxy = env.get("LLM_GEMINI_PROXY");
+        if (!proxy.isBlank()) {
+            int colon = proxy.lastIndexOf(':');
+            model.geminiHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+                    .proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(proxy.substring(0, colon),
+                            Integer.parseInt(proxy.substring(colon + 1).strip()))))
+                    .build();
+        }
         model.transcriptionModel = env.get("MENTOR_TRANSCRIPTION_MODEL");
         model.groqKey = env.get("GROQ_API_KEY");
         model.fallbackModels = env.get("LLM_FALLBACK_MODELS");
@@ -811,6 +825,18 @@ final class MentorModel {
         }
     }
 
+    /** «: <error.message>» from an error body (also inside a one-element array, as Gemini sends it), or "". */
+    private String errorReason(String body) {
+        try {
+            var tree = json.readTree(body);
+            if (tree.isArray()) tree = tree.path(0);
+            String message = tree.path("error").path("message").asText("").strip().replaceAll("\\s+", " ");
+            return message.isEmpty() ? "" : ": " + (message.length() > 160 ? message.substring(0, 160) + "…" : message);
+        } catch (RuntimeException failure) {
+            return "";
+        }
+    }
+
     /** How long a 429 asks to wait: the Retry-After header in seconds, or a short default. */
     private static long retryAfter(HttpResponse<?> response) {
         try {
@@ -859,7 +885,8 @@ final class MentorModel {
             if (gemini) builder.header("x-goog-api-key", auth);
         }
         long started = System.nanoTime();
-        var response = http.send(builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
+        var response = (gemini ? geminiHttp : http).send(
+                builder.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
                 HttpResponse.BodyHandlers.ofString());
         int status = response.statusCode();
         if (status == 429) {
@@ -867,7 +894,8 @@ final class MentorModel {
         }
         if (status == 400 || status == 402 || status == 403 || status == 404 || status == 408
                 || status == 413 || status == 422 || status >= 500) {
-            throw new RetryableFailure("HTTP " + status);
+            // The provider's own reason goes to the log: a bare «HTTP 400» hid a regional block for days.
+            throw new RetryableFailure("HTTP " + status + errorReason(response.body()));
         }
         if (status != 200) {
             throw new IOException("Модель недоступна, HTTP " + status);
