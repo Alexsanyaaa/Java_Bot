@@ -126,6 +126,19 @@ class SchoolMentorTest {
             bot.poll();
             assertThat(store.read(state -> state.schoolMode).booleanValue()).isFalse();
             assertThat(sent.getLast().path("text").asText()).startsWith("Вернулись к собесу.");
+
+            updates.add(message(5, "🧩 Пет-проекты"));
+            updates.add(message(6, "/pet jobs"));
+            bot.poll();
+            assertThat(sent.getLast().path("text").asText()).contains("job-skills.csv", "Oleg SQL Lab");
+            updates.add(message(7, "/petdone Импортировал CSV, проверил запросом COUNT и DISTINCT."));
+            bot.poll();
+            assertThat(sent.getLast().path("text").asText()).contains("Радар стажировок", "1/6", "Шаг 2");
+            assertThat(store.read(s -> s.lessons.getFirst().accepted).intValue()).isZero();
+            assertThat(store.read(s -> s.projects.getFirst().completedSteps()).intValue()).isEqualTo(3);
+            updates.add(message(8, "/daily"));
+            bot.poll();
+            assertThat(store.read(s -> PetProjects.active(s, EVENING)).booleanValue()).isFalse();
         } finally {
             server.stop(0);
         }

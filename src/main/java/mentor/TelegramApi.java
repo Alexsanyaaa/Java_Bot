@@ -65,7 +65,7 @@ final class TelegramApi {
 
     void menu(long chat, String text) throws IOException, InterruptedException {
         request("sendMessage", Map.of("chat_id", chat, "text", text, "reply_markup", Map.of(
-                "keyboard", List.of(List.of("📚 Урок", "🗓 План"), List.of("🎙 Собеседование", "🏫 Школа 21"),
+                "keyboard", List.of(List.of("📚 Урок", "🗓 План"), List.of("🎙 Собеседование", "🧩 Пет-проекты"),
                         List.of("📊 Прогресс", "⚙️ Настройки")),
                 "resize_keyboard", true, "is_persistent", true)));
     }

@@ -45,4 +45,47 @@ class GeminiAuthTest {
             server.stop(0);
         }
     }
+    @Test
+    void geminiUsesTheProxyButFallbackUsesTheDirectClient() throws Exception {
+        var json = JsonMapper.builder().build();
+        var geminiHost = new AtomicReference<String>();
+        var directCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var fallback = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        proxy.createContext("/", exchange -> {
+            geminiHost.set(exchange.getRequestURI().getHost());
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        fallback.createContext("/chat/completions", exchange -> {
+            directCalls.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            byte[] body = """
+                    {"choices":[{"message":{"content":"Ответ резервной модели."}}]}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        proxy.start();
+        fallback.start();
+        try {
+            var model = MentorModel.fromEnv(json, new Env(Map.of(
+                    "LLM_GEMINI_BASE", "http://gemini.test",
+                    "LLM_GEMINI_HTTP_PROXY", "http://127.0.0.1:" + proxy.getAddress().getPort(),
+                    "GEMINI_API_KEY", "test",
+                    "LLM_API_KEY", "test",
+                    "LLM_MODEL", "gemini:test",
+                    "LLM_FALLBACK_MODELS", "direct-test",
+                    "LLM_BASE_URL", "http://127.0.0.1:" + fallback.getAddress().getPort())));
+            assertThat(model.talk("Проверка", List.of(), "", "", false).answer()).contains("Ответ резервной модели");
+            assertThat(geminiHost.get()).isEqualTo("gemini.test");
+            assertThat(directCalls.get()).isEqualTo(1);
+        } finally {
+            proxy.stop(0);
+            fallback.stop(0);
+        }
+    }
 }

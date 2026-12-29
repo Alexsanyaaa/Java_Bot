@@ -65,8 +65,19 @@ class AiPlanTest {
         var state = new MentorState();
         planner.resetStudy(state, LocalDate.of(2026, 11, 26), NOV_26);
         var request = planner.planRequest(state, NOV_26);
-        var choices = request.candidates().reversed().stream().map(Planner.PlanTopic::id)
-                .limit(request.slots().size()).toList();
+        var choices = new java.util.ArrayList<>(request.slots().stream().map(Planner.PlanSlot::topic).toList());
+        assertThat(request.allows(choices)).isTrue();
+        for (var candidate : request.candidates()) {
+            var alternative = new java.util.ArrayList<>(choices);
+            alternative.set(0, candidate.id());
+            if (!alternative.equals(choices) && request.allows(alternative)) {
+                choices.set(0, candidate.id());
+                break;
+            }
+        }
+        var wrongTier = new java.util.ArrayList<>(choices);
+        java.util.Collections.swap(wrongTier, 0, 2);
+        assertThat(request.allows(wrongTier)).isFalse();
         var calls = new CopyOnWriteArrayList<String>();
         var json = JsonMapper.builder().build();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -98,7 +109,8 @@ class AiPlanTest {
             assertThat(planner.applyPlan(state, NOV_26, request, topics)).isTrue();
             assertThat(firstFuture.tasks.getFirst().topic()).isEqualTo(choices.getFirst());
             assertThat(firstFuture.tasks.getLast().topic()).isEqualTo("practice-" + choices.getFirst());
-            assertThat(firstFuture.tasks.getFirst().resource()).startsWith(StudyMaterials.readings(choices.getFirst()).getFirst().title());
+            assertThat(firstFuture.tasks.getFirst().resource()).startsWith("Основная тема — " + LearningCatalog.topicTitle(choices.getFirst()))
+                    .contains(StudyMaterials.readings(choices.getFirst()).getFirst().title());
             assertThat(planner.planRequest(state, NOV_26).slots()).isEmpty();
         } finally {
             server.stop(0);

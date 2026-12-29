@@ -85,6 +85,41 @@ class PreparedLessonsAndCheckinsTest {
     }
 
     @Test
+    void reminderThresholdPersistsAndAppliesToEachLesson() {
+        var planner = new Planner();
+        var json = JsonMapper.builder().build();
+        var database = jdbc();
+        var store = new StateStore(database, json);
+        var bot = new MentorBot(store, planner,
+                new TelegramApi(json, "http://127.0.0.1:1", "", 0),
+                new MentorModel(json, "http://127.0.0.1:1", "", ""), Clock.fixed(NOW, ZoneOffset.UTC), "", "", "");
+        store.write(state -> {
+            planner.resetStudy(state, Planner.date(state, NOW), NOW);
+            state.exactReminders = true;
+            var lesson = state.lessons.getFirst();
+            lesson.accepted = 1;
+            assertThat(bot.respond(state, "/reminders", "2/4", NOW).text()).contains("после 2");
+            assertThat(planner.nextNotice(state, NOW)).isNotNull();
+            lesson.accepted = 2;
+            assertThat(planner.nextNotice(state, NOW)).isNull();
+            assertThat(bot.respond(state, "/snooze", "", NOW).text()).contains("Порог");
+            assertThat(state.snoozeUntil).isNull();
+            return null;
+        });
+        new StateStore(database, json).write(state -> {
+            assertThat(state.reminderStopAfter).isEqualTo(2);
+            assertThat(bot.respond(state, "/reminders", "3/4", NOW).text()).contains("после 3");
+            assertThat(planner.nextNotice(state, NOW)).isNotNull();
+            state.lessons.getFirst().accepted = 3;
+            assertThat(planner.nextNotice(state, NOW)).isNull();
+            assertThat(planner.nextNotice(state, NOW.plusSeconds(86400))).isNotNull();
+            bot.respond(state, "/reminders", "full", NOW);
+            assertThat(planner.nextNotice(state, NOW)).isNotNull();
+            return null;
+        });
+    }
+
+    @Test
     void dailyRemindersFollowUnfinishedStepsAndRememberSentSlotsAcrossRestart() {
         var planner = new Planner();
         var json = JsonMapper.builder().build();

@@ -1,5 +1,6 @@
 package mentor;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -59,8 +60,12 @@ final class MentorState {
     public String recallAttempt = "";
     /** Topic id → the last study day it was asked (question of the day or lesson interview); keeps questions from repeating. */
     public Map<String, LocalDate> askedOn = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Set<String> answeredRecallTopics = new LinkedHashSet<>();
     /** Reminders fire at random moments within ±30 minutes of their slot unless this is set (tests). */
     public boolean exactReminders;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public int reminderStopAfter;
     /** «Начинаю»: the student promised to send something; the bot checks back at this moment. */
     public Instant commitAt;
     public long commitLessonId;
@@ -72,6 +77,12 @@ final class MentorState {
     /** The warm-up LeetCode problem Oleg offered last; «решил» without a number refers to it. */
     public Integer lastOfferedProblem;
     public boolean schoolMode;
+    public String petId = "";
+    public Map<String, Integer> petSteps = new LinkedHashMap<>();
+    public LocalDate petModeDay;
+    public LocalDate petNudgeDay;
+    public LocalDate petStepDay;
+    public long petLastUpdate;
     /** School mode lasts until the end of the day it was switched on; mornings start with the daily mentor. */
     public LocalDate schoolModeDay;
     public LocalDate schoolPlanStart;
@@ -85,6 +96,14 @@ final class MentorState {
     public Map<Long, String> sentMessages = new LinkedHashMap<>();
     /** When Oleg last answered one of the owner's reactions; keeps him from replying to every emoji. */
     public Instant lastReactionReplyAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public OlegPenalty olegPenalty;
+
+    record OlegPenalty(Instant at, Instant until, long messageId, String excerpt, String reason) {
+        boolean active(Instant now) {
+            return now.isBefore(until);
+        }
+    }
 
     record CommandReply(long updateId, long chat, String text, List<TelegramApi.Button> buttons) {}
 
@@ -133,6 +152,9 @@ final class MentorState {
         public String moveReason;
         public boolean started;
         public boolean aiPlanned;
+        /** Keep the assigned topics when a skipped day pushes this lesson forward. */
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        public boolean scheduleShifted;
         public boolean paused;
         public boolean preSent;
         public boolean startSent;

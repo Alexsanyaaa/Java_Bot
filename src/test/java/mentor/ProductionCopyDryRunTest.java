@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -27,6 +29,7 @@ class ProductionCopyDryRunTest {
         var planner = new Planner();
         Instant now = Instant.now();
         String before = store.read(ProductionCopyDryRunTest::summary);
+        var savedWork = store.read(ProductionCopyDryRunTest::savedWork);
         store.write(state -> {
             planner.evaluate(state, now);
             return null;
@@ -44,11 +47,16 @@ class ProductionCopyDryRunTest {
         }
         Files.writeString(Path.of(System.getenv("MENTOR_DRYRUN_DB") + "-report.txt"),
                 "BEFORE\n" + before + "\nAFTER\n" + after + "\n/today\n" + today + "\n\nREMINDERS\n" + reminders);
-        assertThat(after.lines().filter(line -> line.startsWith("#")).map(line -> line.replaceAll(" carried=.*", ""))
-                .collect(Collectors.toList()))
-                .containsAll(before.lines().filter(line -> line.startsWith("#") && line.contains("accepted="))
-                        .map(line -> line.replaceAll(" carried=.*", "")).filter(line -> !line.contains("end="))
-                        .collect(Collectors.toList()));
+        Map<Long, SavedWork> actual = store.read(ProductionCopyDryRunTest::savedWork);
+        assertThat(actual).containsAllEntriesOf(savedWork);
+    }
+
+    private record SavedWork(int accepted, List<Integer> done, MentorState.Attempt pending) {}
+
+    private static Map<Long, SavedWork> savedWork(MentorState state) {
+        return state.lessons.stream().filter(lesson -> lesson.accepted > 0 || lesson.pending != null)
+                .collect(Collectors.toMap(lesson -> lesson.id,
+                        lesson -> new SavedWork(lesson.accepted, List.copyOf(lesson.done), lesson.pending)));
     }
 
     private static String summary(MentorState state) {
@@ -64,6 +72,7 @@ class ProductionCopyDryRunTest {
                 .append('/').append(lesson.tasks.size()).append(" started=").append(lesson.started)
                 .append(" pending=").append(lesson.pending != null).append(" carried=").append(lesson.carried)
                 .append(" strict=").append(lesson.strict).append(" theory=").append(lesson.tasks.getFirst().topic())
+                .append(LearningCatalog.pairOf(lesson.tasks.getFirst()).isEmpty() ? "" : " + " + LearningCatalog.pairOf(lesson.tasks.getFirst()))
                 .append('\n'));
         text.append("conversation=").append(state.conversation.size()).append(" evaluatedDays=")
                 .append(state.evaluatedDays).append('\n');

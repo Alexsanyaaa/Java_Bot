@@ -154,7 +154,7 @@ final class MentorContext {
                 for (int i = 0; i < lesson.tasks.size(); i++) {
                     if (!lesson.stepDone(i)) continue;
                     if (!first) data.append("; ");
-                    data.append(shortTask(lesson.tasks.get(i)));
+                    data.append(completedTopic(lesson.tasks.get(i)));
                     first = false;
                 }
                 data.append('\n');
@@ -200,8 +200,8 @@ final class MentorContext {
                 }
             });
         }
-        var projects = state.projects.stream().filter(project -> !project.closed()).limit(8).toList();
-        data.append("Школа 21 — дополнительная практика. ").append(LearningCatalog.T03_CONTEXT).append('\n');
+        var projects = state.projects.stream().filter(project -> !project.closed() && !LearningCatalog.T04B.equals(project.id())).limit(8).toList();
+        data.append(Curriculum.SETUP).append('\n').append(PetProjects.status(state)).append('\n');
         if (projects.isEmpty()) {
             data.append("Активных проектов нет.\n");
         } else {
@@ -214,6 +214,12 @@ final class MentorContext {
         // The daily mentor does not carry the School 21 project notes (T04B requirements, T03 trace):
         // they cost thousands of tokens per message and belong to a separate project assistant.
         return data.toString();
+    }
+
+    private static String completedTopic(Task task) {
+        if (task.type().equals("Алгоритмы")) return shortTask(task);
+        String topic = task.topic().replaceFirst("^practice-", "");
+        return LearningCatalog.studyTopics().contains(topic) ? LearningCatalog.topicTitle(topic) : task.type();
     }
 
     private static void appendLesson(StringBuilder data, Lesson lesson, MentorState state, ZoneId zone, Instant now, boolean detailed) {
@@ -234,7 +240,8 @@ final class MentorContext {
                 continue;
             }
             if (lesson.stepDone(index)) {
-                data.append(" · зачтено");
+                data.append(" · зачтено — ").append(completedTopic(task)).append('\n');
+                continue;
             } else if ((lesson.started || lesson.flexibleEnd != null && !lesson.start.isAfter(now))
                     && index == lesson.position && lesson.end().isAfter(now)) {
                 data.append(lesson.pending == null ? " · текущий шаг" : " · ответ на проверке");
