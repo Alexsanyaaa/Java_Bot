@@ -86,6 +86,7 @@ Java — OpenJDK 21.
 | `LLM_PLAN_MODELS` | Отдельный список моделей методиста. По умолчанию Gemini 3.6 Flash, Nemotron 3.5 Super VL Free, Nemotron 3 Ultra Free |
 | `GROQ_API_KEY` | Groq: модели `groq:` и распознавание голоса |
 | `GEMINI_API_KEY` | Google AI Studio: модели `gemini:` |
+| `LLM_GEMINI_PROXY` | `хост:порт` HTTP-прокси только для запросов к Gemini. На сервере `127.0.0.1:40000` — локальный Cloudflare WARP: напрямую Gemini отвечает 400 «User location is not supported». Настройки WARP и VPN бот не трогает |
 | `MENTOR_PROJECT_PDF`, `MENTOR_SPRING_PDF` | Пути к PDF для `/pdf` |
 | `MENTOR_T04B_SSH`, `MENTOR_T04B_LOCAL_REPO` | Адрес и локальная копия репозитория T04B |
 | `MENTOR_STUDY_RESET_FROM` | ⚠ Дата сброса учёбы (сейчас `2026-11-16`). **Не трогать.** Если поставить дату позже уже применённой, при старте сотрутся уроки, навыки, переписка, пропуски, прогресс проектов |

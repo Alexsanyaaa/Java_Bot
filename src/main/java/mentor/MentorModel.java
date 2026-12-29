@@ -865,6 +865,18 @@ final class MentorModel {
         }
     }
 
+    /** «: <error.message>» from an error body (also inside a one-element array, as Gemini sends it), or "". */
+    private String errorReason(String body) {
+        try {
+            var tree = json.readTree(body);
+            if (tree.isArray()) tree = tree.path(0);
+            String message = tree.path("error").path("message").asText("").strip().replaceAll("\\s+", " ");
+            return message.isEmpty() ? "" : ": " + (message.length() > 160 ? message.substring(0, 160) + "…" : message);
+        } catch (RuntimeException failure) {
+            return "";
+        }
+    }
+
     /** How long a 429 asks to wait: the Retry-After header in seconds, or a short default. */
     private static long retryAfter(HttpResponse<?> response) {
         try {
@@ -922,7 +934,7 @@ final class MentorModel {
         }
         if (status == 400 || status == 402 || status == 403 || status == 404 || status == 408
                 || status == 413 || status == 422 || status >= 500) {
-            throw new RetryableFailure("HTTP " + status);
+            throw new RetryableFailure("HTTP " + status + errorReason(response.body()));
         }
         if (status != 200) {
             throw new IOException("Модель недоступна, HTTP " + status);
