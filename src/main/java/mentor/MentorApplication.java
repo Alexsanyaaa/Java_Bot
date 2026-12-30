@@ -42,6 +42,7 @@ public final class MentorApplication {
         MentorBot bot = new MentorBot(store, new Planner(), telegram, model, clock, env.get("MENTOR_PROJECT_PDF"),
                 env.get("MENTOR_SPRING_PDF"), env.get("MENTOR_T04B_SSH")).configure(env);
         bot.applyStudyReset();
+        bot.applyHoliday();
 
         ScheduledExecutorService schedules = Executors.newScheduledThreadPool(3, named());
         every(schedules, "poll", bot::poll, 0, 1000);

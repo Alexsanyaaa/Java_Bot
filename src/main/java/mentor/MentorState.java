@@ -26,6 +26,12 @@ final class MentorState {
     public Map<LocalDate, Boolean> evaluatedDays = new LinkedHashMap<>();
     public Map<LocalDate, String> career = new LinkedHashMap<>();
     public Map<LocalDate, String> devops = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public LocalDate holidayFrom;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public LocalDate holidayUntil;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public long holidayLessonId;
     public LocalDate pausedThrough;
     public LocalDate resetFrom;
     public boolean flexible;
@@ -164,6 +170,8 @@ final class MentorState {
         public boolean strict;
         public boolean strictCounted;
         public boolean windowClosed;
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        public boolean holidayClosed;
         public int position;
         public int hints;
         public int accepted;

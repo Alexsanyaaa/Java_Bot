@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 import mentor.MentorState.Lesson;
@@ -30,13 +31,15 @@ final class MentorContext {
         long id = Long.parseLong(number.group(1));
         if (number.find()) return null;
         Lesson lesson = Planner.byId(state, id);
+        if (Holiday.active(state, now) && id != state.holidayLessonId)
+            return "На каникулах открыт урок #" + state.holidayLessonId + ". Текущие задания — /lesson.";
         if (lesson == null) return "Урок #" + id + " в плане не найден.";
         String reply = "Урок #" + id + ". " + progress(lesson) + ".";
         Task remaining = lesson.currentTask();
         if (remaining == null) return reply;
         reply += "\nШаг " + (lesson.position + 1) + " («" + remaining.type() + "») "
                 + (lesson.pending == null ? "ждёт зачёта." : "на проверке.");
-        if (!lesson.end().isAfter(now)) reply += " Учебное окно закончилось.";
+        if (!Holiday.active(state, now) && !lesson.end().isAfter(now)) reply += " Учебное окно закончилось.";
         return reply;
     }
 
@@ -49,7 +52,12 @@ final class MentorContext {
         LocalDate today = Planner.date(state, now);
         StringBuilder data = new StringBuilder("Сейчас ").append(format(now, zone))
                 .append(" (").append(zone).append(").\n");
-        if (state.flexible) {
+        boolean holiday = Holiday.active(state, now);
+        if (holiday) {
+            data.append(Holiday.heading(state)).append(" Нет напоминаний, пропусков и переносов. ")
+                    .append("Открыт один урок. После двух зачтённых шагов ученик может сам открыть следующий через /nextday. ")
+                    .append("Не обещай переход и не показывай задания других уроков.\n");
+        } else if (state.flexible) {
             // The models counted «до полуночи» on their own; give them the real deadline and the time left.
             Lesson due = state.lessons.stream().filter(lesson -> !lesson.paused && lesson.currentTask() != null
                     && !lesson.start.isAfter(now) && lesson.end().isAfter(now)).min(Planner.todayFirst(state, now))
@@ -65,23 +73,25 @@ final class MentorContext {
                     + " дедлайн и стрик не используй.\n");
         }
         // Without these facts the chat invented its own streak rules ("пропустил — сгорел") on 2026-11-21.
-        int streak = Planner.streak(state, now);
-        data.append("Стрик: ").append(streak).append(" дн. подряд. Сегодня зачтено шагов: ")
-                .append(Planner.todaySteps(state, now)).append(" (для стрика нужно ").append(Planner.STREAK_STEPS)
-                .append("). Правила: день идёт в стрик, если за него зачтено ").append(Planner.STREAK_STEPS)
-                .append("+ шага; пропуск без штрафа (/skip, раз в неделю) — нейтральный день, стрик не рвёт и урок не "
-                        + "переносит; стрик сгорает, только если день не пропущен официально и в нём меньше ")
-                .append(Planner.STREAK_STEPS).append(" зачтённых шагов. Пропуск на этой неделе: ")
-                .append(Planner.skipUsed(state, today) ? "уже использован" : "доступен")
-                .append(". Других правил про стрик и пропуски нет — не выдумывай.\n");
-        if (state.resetFrom != null && today.isBefore(state.resetFrom)) {
-            data.append("Учёба возобновится ").append(state.resetFrom).append(".\n");
-        } else if (state.skippedDays.contains(today)) {
-            data.append("Сегодня учебный день пропущен без штрафа.\n");
-        } else if (Planner.isPaused(state, today)) {
-            data.append("Расписание на паузе по ").append(state.pausedThrough).append(" включительно.\n");
+        if (!holiday) {
+            int streak = Planner.streak(state, now);
+            data.append("Стрик: ").append(streak).append(" дн. подряд. Сегодня зачтено шагов: ")
+                    .append(Planner.todaySteps(state, now)).append(" (для стрика нужно ").append(Planner.STREAK_STEPS)
+                    .append("). Правила: день идёт в стрик, если за него зачтено ").append(Planner.STREAK_STEPS)
+                    .append("+ шага; пропуск без штрафа (/skip, раз в неделю) — нейтральный день, стрик не рвёт и урок не "
+                            + "переносит; стрик сгорает, только если день не пропущен официально и в нём меньше ")
+                    .append(Planner.STREAK_STEPS).append(" зачтённых шагов. Пропуск на этой неделе: ")
+                    .append(Planner.skipUsed(state, today) ? "уже использован" : "доступен")
+                    .append(". Других правил про стрик и пропуски нет — не выдумывай.\n");
+            if (state.resetFrom != null && today.isBefore(state.resetFrom)) {
+                data.append("Учёба возобновится ").append(state.resetFrom).append(".\n");
+            } else if (state.skippedDays.contains(today)) {
+                data.append("Сегодня учебный день пропущен без штрафа.\n");
+            } else if (Planner.isPaused(state, today)) {
+                data.append("Расписание на паузе по ").append(state.pausedThrough).append(" включительно.\n");
+            }
         }
-        var week = state.lessons.stream()
+        var week = holiday ? List.of(Holiday.current(state)) : state.lessons.stream()
                 .filter(lesson -> {
                     LocalDate date = Planner.date(state, lesson.start);
                     return !date.isBefore(today) && date.isBefore(today.plusDays(7));
@@ -105,7 +115,8 @@ final class MentorContext {
                     .limit(1).forEach(lesson -> detailed.add(lesson.id));
         }
         // Say plainly which step is open now: «скинь задание» must get this step, not any other.
-        Lesson open = state.lessons.stream().filter(lesson -> !lesson.paused && lesson.currentTask() != null
+        if (holiday) detailed.add(state.holidayLessonId);
+        Lesson open = holiday ? Holiday.current(state) : state.lessons.stream().filter(lesson -> !lesson.paused && lesson.currentTask() != null
                 && !lesson.start.isAfter(now) && lesson.end().isAfter(now)).min(Planner.todayFirst(state, now))
                 .orElse(null);
         Lesson tail = Planner.tail(state, now);
@@ -119,7 +130,7 @@ final class MentorContext {
         if (open != null && open == tail) {
             data.append("Сегодняшний урок закрыт. Остался только необязательный хвост — давай его, только если сам просит задание.\n");
         }
-        if (open != null) {
+        if (open != null && open.currentTask() != null) {
             Task current = open.currentTask();
             data.append("ТЕКУЩИЙ ШАГ, его и давай на «скинь задание»: урок #").append(open.id).append(", шаг ")
                     .append(open.position + 1).append(" из ").append(open.tasks.size()).append(" («").append(current.type())
@@ -132,7 +143,7 @@ final class MentorContext {
                         .append(". Попросит другой шаг — давай его без спора; переключиться можно кнопкой или «шаг N».\n");
             }
         }
-        data.append("Подтверждённые уроки с сегодняшнего дня на семь дней вперёд:\n");
+        data.append(holiday ? "Открытый урок без дедлайна:\n" : "Подтверждённые уроки с сегодняшнего дня на семь дней вперёд:\n");
         if (week.isEmpty()) {
             data.append("Подтверждённых уроков в этом интервале нет.\n");
         }
@@ -178,7 +189,7 @@ final class MentorContext {
         }
         var refs = LESSON_NUMBER.matcher(message);
         int references = 0;
-        while (refs.find() && references < 3) {
+        while (!holiday && refs.find() && references < 3) {
             long id = Long.parseLong(refs.group(1));
             if (included.add(id)) {
                 references++;
@@ -191,7 +202,7 @@ final class MentorContext {
                 }
             }
         }
-        if (!state.draft.isEmpty()) {
+        if (!holiday && !state.draft.isEmpty()) {
             data.append("Неподтверждённый черновик (/confirm подтверждает и включает напоминания):\n");
             state.draft.forEach((day, time) -> {
                 Instant start = Planner.at(state, day, time);
@@ -223,11 +234,12 @@ final class MentorContext {
     }
 
     private static void appendLesson(StringBuilder data, Lesson lesson, MentorState state, ZoneId zone, Instant now, boolean detailed) {
+        boolean holiday = Holiday.active(state, now);
         data.append('#').append(lesson.id).append(" · ")
-                .append(lesson.flexibleEnd == null ? format(lesson.start, zone) + "–" + format(lesson.end(), zone)
-                        : Planner.label(state, lesson)).append(" · ").append(status(lesson, now))
+                .append(holiday ? "каникулы" : lesson.flexibleEnd == null ? format(lesson.start, zone) + "–" + format(lesson.end(), zone)
+                        : Planner.label(state, lesson)).append(" · ").append(holiday ? "открыт без дедлайна" : status(lesson, now))
                 .append(" · зачтено ").append(lesson.accepted).append(" из ").append(lesson.tasks.size()).append('\n');
-        if (lesson.strict && !lesson.paused && lesson.end().isAfter(now)) {
+        if (!holiday && lesson.strict && !lesson.paused && lesson.end().isAfter(now)) {
             data.append("  Строгое окно с ").append(format(lesson.start.minus(Planner.BEFORE), zone)).append('\n');
         }
         for (int index = 0; index < lesson.tasks.size(); index++) {
@@ -242,8 +254,8 @@ final class MentorContext {
             if (lesson.stepDone(index)) {
                 data.append(" · зачтено — ").append(completedTopic(task)).append('\n');
                 continue;
-            } else if ((lesson.started || lesson.flexibleEnd != null && !lesson.start.isAfter(now))
-                    && index == lesson.position && lesson.end().isAfter(now)) {
+            } else if (index == lesson.position && (holiday || (lesson.started
+                    || lesson.flexibleEnd != null && !lesson.start.isAfter(now)) && lesson.end().isAfter(now))) {
                 data.append(lesson.pending == null ? " · текущий шаг" : " · ответ на проверке");
             } else {
                 data.append(" · без зачёта");

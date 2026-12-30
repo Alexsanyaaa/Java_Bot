@@ -220,6 +220,7 @@ final class Planner {
     }
 
     PlanRequest planRequest(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return new PlanRequest(List.of(), List.of(), List.of(), List.of(), List.of());
         LocalDate today = date(state, now);
         var history = topicHistory(state, today);
         var slots = state.lessons.stream().filter(l -> editable(l) && !l.aiPlanned && !l.preSent
@@ -284,6 +285,19 @@ final class Planner {
         state.pausedThrough = null;
         state.strictRemaining = 0;
         prepareFlexible(state, now);
+    }
+
+    Lesson appendHolidayLesson(MentorState state, LocalDate day, Instant now) {
+        Lesson lesson = new Lesson();
+        lesson.id = state.lessons.stream().mapToLong(item -> item.id).max().orElse(0) + 1;
+        lesson.start = at(state, day, DAY_START);
+        lesson.flexibleEnd = at(state, day.plusDays(1), DAY_START);
+        var history = topicHistory(state, date(state, now));
+        String topic = nextTopic(history, reservedTopics(state, day, Set.of()), coveredBefore(state, day, history, now), lesson.id);
+        lesson.tasks = dayTasks(state, lesson.id, day, topic, LearningCatalog.nextAlgorithm(state, reservedAlgorithms(state, now)), now);
+        state.lessons.add(lesson);
+        DailyQuestions.refresh(state, now);
+        return lesson;
     }
 
     void prepareFlexible(MentorState state, Instant now) {
@@ -473,6 +487,7 @@ final class Planner {
      * no longer sits inside daily lessons: it has its own mode. A step the student is already on stays as is.
      */
     void refreshProjects(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return;
         state.lessons.stream().filter(lesson -> !lesson.paused && lesson.end().isAfter(now)).forEach(lesson -> {
             int last = lesson.tasks.size() - 1;
             if (last != 3 || lesson.started || !lesson.done.isEmpty() || lesson.scheduleShifted || lesson.pending != null || lesson.stepDone(last) || lesson.position == last && lesson.started) return;
@@ -514,6 +529,8 @@ final class Planner {
     }
 
     void evaluate(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return;
+        Holiday.finishIfDue(state, now);
         if (state.flexible) migrateFlexibleDays(state, now);
         recoverRecentSkips(state, now);
         carryDebt(state, now);
@@ -529,7 +546,7 @@ final class Planner {
                 .filter(day -> day.isBefore(today))
                 .distinct().sorted().toList();
         for (LocalDate day : finished) {
-            if (state.evaluatedDays.containsKey(day)) {
+            if (state.evaluatedDays.containsKey(day) || Holiday.contains(state, day)) {
                 continue;
             }
             List<Lesson> dayLessons = state.lessons.stream()
@@ -594,7 +611,7 @@ final class Planner {
     private void carryDebt(MentorState state, Instant now) {
         if (!state.flexible) return;
         for (Lesson lesson : state.lessons) {
-            if (lesson.flexibleEnd == null || lesson.paused || lesson.carried || lesson.currentTask() == null
+            if (lesson.flexibleEnd == null || lesson.paused || lesson.holidayClosed || lesson.carried || lesson.currentTask() == null
                     || lesson.end().isAfter(now) || lesson.end().isBefore(now.minus(Duration.ofHours(6)))
                     || isPaused(state, date(state, lesson.end()))) {
                 continue;
@@ -617,7 +634,7 @@ final class Planner {
         for (int guard = 0; guard < 400; guard++, day = day.minusDays(1)) {
             if (state.stepsByDay.getOrDefault(day, 0) >= STREAK_STEPS) {
                 streak++;
-            } else if (!isPaused(state, day)) {
+            } else if (!isPaused(state, day) && !Holiday.contains(state, day)) {
                 break;
             }
         }
@@ -695,6 +712,7 @@ final class Planner {
     }
 
     Notice nextNotice(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return null;
         for (Lesson lesson : state.lessons.stream().filter(item -> !item.paused && item.end().isAfter(now))
                 .sorted(Comparator.comparing(item -> item.start)).toList()) {
             if (reminderTargetReached(state, lesson)) continue;
@@ -875,6 +893,7 @@ final class Planner {
     }
 
     static Lesson active(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return Holiday.current(state);
         return state.lessons.stream().filter(lesson -> !lesson.paused && !lesson.start.isAfter(now)
                 && lesson.end().isAfter(now)).min(todayFirst(state, now)).orElse(null);
     }
@@ -891,6 +910,7 @@ final class Planner {
 
     /** The still open, unfinished lesson of an earlier day — optional, never required. */
     static Lesson tail(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return null;
         LocalDate today = date(state, now);
         return state.lessons.stream().filter(lesson -> lesson.carried && !lesson.paused && lesson.currentTask() != null
                 && lesson.end().isAfter(now) && date(state, lesson.start).isBefore(today)).findFirst().orElse(null);

@@ -78,6 +78,7 @@ final class MentorBot {
             /hint текст — одна подсказка с учётом попытки
             /selfcheck текст — самопроверка, если ИИ недоступен
             /move ID ГГГГ-ММ-ДД ЧЧ:ММ причина — один перенос
+            /nextday — открыть следующий урок на каникулах после двух зачётов
             /skip [ГГГГ-ММ-ДД] — один пропуск учебного дня за неделю без штрафа
             /mode — выбрать свободный режим или расписание
             /reminders — выбрать, после скольких зачтённых шагов замолкнут напоминания об уроке
@@ -110,11 +111,13 @@ final class MentorBot {
     private final String t04bSsh;
     private String localProjectRepo = "";
     private String resetStudyFrom = "";
+    private String holidayUntil = "";
 
     /** Settings the tests leave at their defaults: MENTOR_T04B_LOCAL_REPO and MENTOR_STUDY_RESET_FROM. */
     MentorBot configure(Env env) {
         localProjectRepo = env.get("MENTOR_T04B_LOCAL_REPO");
         resetStudyFrom = env.get("MENTOR_STUDY_RESET_FROM");
+        holidayUntil = env.get("MENTOR_HOLIDAY_UNTIL");
         return this;
     }
 
@@ -127,6 +130,20 @@ final class MentorBot {
                 return null;
             });
         }
+    }
+
+    void applyHoliday() {
+        if (holidayUntil.isBlank()) return;
+        LocalDate until = LocalDate.parse(holidayUntil);
+        store.write(state -> {
+            Instant now = clock.instant();
+            Holiday.enable(state, planner, until, now);
+            if (Holiday.active(state, now)) {
+                Lesson lesson = Holiday.current(state);
+                LOG.info("Каникулы до {}, открыт урок #{}, зачтено {}/{}", until, lesson.id, lesson.accepted, lesson.tasks.size());
+            }
+            return null;
+        });
     }
 
     private Instant nextReview = Instant.EPOCH;
@@ -263,6 +280,7 @@ final class MentorBot {
                 }
             }
             flushFeedback(chat);
+            if (store.read(state -> Holiday.active(state, now))) return;
             maybeSendNudge(chat, now);
             maybeSendRecall(chat, now);
             maybeSendPetNudge(chat, now);
@@ -412,7 +430,9 @@ final class MentorBot {
                         ? focus : lesson.nextOpen(focus);
                 planner.refreshProjects(state, reviewedAt);
                 String status = "Урок #" + lesson.id + ": " + MentorContext.progress(lesson).toLowerCase(Locale.ROOT) + ".";
-                String reply = feedback + "\n\n" + status + "\n\n" + (lesson.end().isAfter(reviewedAt) || lesson.currentTask() == null
+                String reply = feedback + "\n\n" + status + "\n\n" + (Holiday.active(state, reviewedAt) && state.holidayLessonId == lesson.id ? taskText(lesson)
+                                + (lesson.accepted >= Planner.STREAK_STEPS ? "\n\nГотов перейти? Напиши «следующий день» или /nextday." : "")
+                        : lesson.end().isAfter(reviewedAt) || lesson.currentTask() == null
                         ? taskText(lesson) : "Учебное окно завершилось. Следующее занятие — /today.");
                 state.feedbackQueue.add(reply);
                 DayMemory.remember(state, reviewedAt, "", reply, null);
@@ -565,6 +585,9 @@ final class MentorBot {
                 case "меню" -> "/menu";
                 case "покажи материалы на завтра", "материалы на завтра" -> "/tomorrow";
                 case "закончить собеседование" -> "/endinterview";
+                case "следующий день", "следующий урок", "закрыть день", "переходим к следующему дню",
+                        "перейти к следующему дню", "давай следующий день", "давай следующий урок" ->
+                        store.read(state -> Holiday.active(state, now)) ? "/nextday" : input;
                 default -> input;
             };
             String lower = input.toLowerCase(Locale.ROOT);
@@ -633,7 +656,13 @@ final class MentorBot {
                     if (prompt.isEmpty()) telegram.send(chat, "Открой «📚 Урок» и начни текущее занятие.");
                     else telegram.ask(chat, prompt, "Решение и объяснение");
                 }
-                case "/setupwindows" -> telegram.ask(chat, "Свободные окна на неделю\nПришли, например, 1=19:00 3=19:00 6=12:00. 1 — понедельник, 7 — воскресенье.", "1=19:00 3=19:00 6=12:00");
+                case "/setupwindows" -> {
+                    if (store.read(state -> Holiday.active(state, now))) {
+                        telegram.send(chat, "Расписание доступно после каникул.");
+                        return;
+                    }
+                    telegram.ask(chat, "Свободные окна на неделю\nПришли, например, 1=19:00 3=19:00 6=12:00. 1 — понедельник, 7 — воскресенье.", "1=19:00 3=19:00 6=12:00");
+                }
                 case "/askprogress" -> telegram.ask(chat, "Отчёт по Java-проекту\nЧто сделал, как проверил и что мешает двигаться дальше?", "Результат и проверка");
                 case "/gitcheck" -> checkGit(chat);
                 case "/focus" -> sendFocus(chat, now);
@@ -709,7 +738,7 @@ final class MentorBot {
 
     Reply respond(MentorState state, String command, String args, Instant now) {
         // Anything about the daily lesson brings the daily mentor back, so lesson answers never reach the school one.
-        if (List.of("/startnow", "/submit", "/lesson", "/interview", "/selfcheck", "/answer").contains(command)
+        if (List.of("/startnow", "/submit", "/lesson", "/interview", "/selfcheck", "/answer", "/nextday").contains(command)
                 || command.startsWith("/start:") || command.startsWith("/lesson:")) {
             state.schoolMode = false; state.petModeDay = null;
         }
@@ -724,6 +753,15 @@ final class MentorBot {
 
     private Reply respondCommand(MentorState state, String command, String args, Instant now) {
         planner.evaluate(state, now);
+        if (Holiday.active(state, now)) {
+            if (List.of("/skip", "/move", "/snooze", "/pause", "/mode", "/confirm", "/windows", "/zone").contains(command)
+                    || command.startsWith("/skip:") || command.startsWith("/move:")) {
+                return new Reply(Holiday.heading(state) + "\nПереносы и смена расписания доступны после каникул.");
+            }
+            if (command.equals("/tomorrow")) return new Reply("Следующий урок откроется после /nextday, когда зачтены хотя бы 2 шага.",
+                    new Button("Текущий урок", "today"));
+            if (command.equals("/week")) return today(state, now);
+        }
         if (command.startsWith("/start:") || command.startsWith("/move:") || command.startsWith("/lesson:") || command.startsWith("/skip:")) {
             String[] callback = command.substring(1).split(":");
             Lesson lesson = callback.length == 3 ? Planner.byId(state, Long.parseLong(callback[1])) : null;
@@ -837,6 +875,7 @@ final class MentorBot {
                 yield new Reply(created == 0 ? "Нет новых окон для подтверждения. Открой /week."
                         : "Сохранено уроков: " + created + ". Напоминания включены.\n" + upcoming(state, now));
             }
+            case "/nextday" -> nextHolidayDay(state, args, now);
             case "/today" -> {
                 state.schoolMode = false; state.petModeDay = null;
                 yield today(state, now);
@@ -887,6 +926,7 @@ final class MentorBot {
                 Lesson lesson = submittingLesson(state, now);
                 if (lesson == null) yield new Reply("Сейчас открытого шага нет. Проверь /today.");
                 lesson.started = true;
+                if (Holiday.active(state, now)) yield today(state, now);
                 state.commitAt = now.plus(java.time.Duration.ofMinutes(40));
                 state.commitLessonId = lesson.id;
                 state.commitAccepted = lesson.accepted;
@@ -972,7 +1012,8 @@ final class MentorBot {
         lesson.started = true;
         lesson.hints = 0;
         lesson.lastAttempt = "";
-        return new Reply("Урок #" + lesson.id + " · " + Planner.label(state, lesson) + "\n\n" + taskText(lesson), taskButtons(lesson));
+        return Holiday.active(state, now) ? today(state, now)
+                : new Reply("Урок #" + lesson.id + " · " + Planner.label(state, lesson) + "\n\n" + taskText(lesson), taskButtons(lesson));
     }
 
     static String openList(Lesson lesson) {
@@ -1415,6 +1456,10 @@ final class MentorBot {
     }
 
     private void sendFocus(long chat, Instant now) throws IOException, InterruptedException {
+        if (store.read(state -> Holiday.active(state, now))) {
+            telegram.send(chat, "На каникулах строгих окон нет.");
+            return;
+        }
         String windows = store.read(state -> state.lessons.stream()
                 .filter(lesson -> !lesson.paused && Planner.focusEnd(state, lesson).isAfter(now)
                         && (lesson.flexibleEnd == null || lesson.strict))
@@ -1476,7 +1521,38 @@ final class MentorBot {
                         new Button("Свободные окна", "setupwindows"), new Button("План", "week"));
     }
 
+    private Reply nextHolidayDay(MentorState state, String args, Instant now) {
+        if (!Holiday.active(state, now)) return new Reply("Команда /nextday доступна на каникулах. Текущий урок — /today.");
+        Lesson lesson = Holiday.current(state);
+        if (!args.isBlank() && !args.equals(Long.toString(lesson.id))) return today(state, now);
+        if (lesson.pending != null) return new Reply("Дождись проверки результата, затем напиши «следующий день».");
+        lesson.syncSteps();
+        if (lesson.accepted < Planner.STREAK_STEPS) {
+            return new Reply(MentorContext.progress(lesson) + ". Для перехода нужны хотя бы 2 зачтённых шага.",
+                    new Button("Текущий урок", "today"));
+        }
+        Holiday.advance(state, planner, now);
+        state.interviewTopic = "";
+        state.interviewTurn = 0;
+        Reply next = today(state, now);
+        return new Reply("Урок #" + lesson.id + " закрыт с результатом " + lesson.accepted + "/" + lesson.tasks.size()
+                + ".\n\n" + next.text(), next.buttons());
+    }
+
+    private static Button[] holidayButtons(Lesson lesson) {
+        var buttons = new java.util.ArrayList<>(List.of(taskButtons(lesson)));
+        buttons.add(new Button("Все задания и материалы", "lesson"));
+        if (lesson.pending == null && lesson.accepted >= Planner.STREAK_STEPS)
+            buttons.add(new Button("Следующий день", "nextday " + lesson.id));
+        return buttons.toArray(Button[]::new);
+    }
+
     private Reply today(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) {
+            Lesson lesson = Holiday.current(state);
+            return new Reply(Holiday.heading(state) + "\nУрок #" + lesson.id + ". " + MentorContext.progress(lesson)
+                    + ". После 2 зачётов напиши «следующий день» или /nextday.\n\n" + taskText(lesson), holidayButtons(lesson));
+        }
         if (state.skippedDays.contains(Planner.date(state, now))) {
             return new Reply("Сегодня учебный день пропущен без штрафа.", new Button("План", "week"));
         }
@@ -1513,8 +1589,12 @@ final class MentorBot {
         if (selected == null) {
             return new Reply("Такого урока пока нет. Подготовь расписание через /week и /confirm.");
         }
-        StringBuilder text = new StringBuilder(MentorTone.prepared(selected.id))
-                .append("\n\nУрок #").append(selected.id).append(" · ").append(Planner.label(state, selected))
+        boolean holiday = Holiday.active(state, now);
+        if (holiday && selected.id != state.holidayLessonId) {
+            return new Reply("На каникулах открыт урок #" + state.holidayLessonId + ".", new Button("Текущий урок", "today"));
+        }
+        StringBuilder text = new StringBuilder(holiday ? Holiday.heading(state) : MentorTone.prepared(selected.id))
+                .append("\n\nУрок #").append(selected.id).append(" · ").append(holiday ? "каникулы" : Planner.label(state, selected))
                 .append(selected.paused ? " · на паузе" : "")
                 .append("\n").append(MentorContext.progress(selected)).append('.');
         for (int i = 0; i < selected.tasks.size(); i++) {
@@ -1532,6 +1612,7 @@ final class MentorBot {
             String video = state.topicVideos.get(task.topic());
             if (task.type().equals("Теория") && video != null) text.append("\n\n").append(video);
         }
+        if (holiday) return new Reply(text.toString(), holidayButtons(selected));
         if (selected.paused || selected.currentTask() == null) return new Reply(text.toString());
         if (!selected.end().isAfter(now)) return new Reply(text.append("\n\nУчебное окно закончилось.").toString());
         if (selected.started) {
@@ -1543,6 +1624,10 @@ final class MentorBot {
     }
 
     private Reply begin(MentorState state, Lesson lesson, Instant now) {
+        if (Holiday.active(state, now)) {
+            if (lesson.id == state.holidayLessonId) lesson.started = true;
+            return today(state, now);
+        }
         if (lesson.currentTask() == null) {
             return new Reply("Урок #" + lesson.id + ". " + MentorContext.progress(lesson) + ".");
         }
@@ -1557,6 +1642,7 @@ final class MentorBot {
     }
 
     private Reply activity(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) return null;
         Lesson lesson = Planner.active(state, now);
         if (lesson != null && lesson.flexibleEnd == null && !lesson.started && !lesson.followupSent
                 && !Planner.reminderTargetReached(state, lesson)
@@ -2070,6 +2156,7 @@ final class MentorBot {
 
     private String selfCheck(MentorState state, String args, Instant now) {
         Lesson lesson = state.lessons.stream().filter(item -> item.pending != null)
+                .filter(item -> !Holiday.active(state, now) || item.id == state.holidayLessonId)
                 .min(Comparator.comparing(item -> item.pending.submittedAt())).orElse(null);
         if (lesson == null || args.length() < 25) {
             return "Сначала отправь /submit. Затем /selfcheck и пояснение, как проверил результат (от 25 символов).";
@@ -2155,7 +2242,7 @@ final class MentorBot {
         LocalDate first = Planner.date(state, now).minusDays(6);
         List<Lesson> recent = state.lessons.stream().filter(lesson -> !lesson.paused
                 && !Planner.date(state, lesson.start).isBefore(first) && !lesson.start.isAfter(now)).toList();
-        long completed = recent.stream().filter(lesson -> lesson.currentTask() == null).count();
+        long completed = recent.stream().filter(lesson -> lesson.holidayClosed || lesson.currentTask() == null).count();
         long submitted = recent.stream().mapToInt(lesson -> lesson.accepted).sum();
         long selfChecked = recent.stream().mapToInt(lesson -> lesson.selfChecked).sum();
         long missed = state.evaluatedDays.entrySet().stream()
@@ -2169,9 +2256,13 @@ final class MentorBot {
                 + "Стажировка: " + state.career.getOrDefault(weekStart(state, now), "шаг ещё не отмечен") + "\n"
                 + "D01: " + state.devops.getOrDefault(weekStart(state, now), "жду статус") + "\n"
                 + PetProjects.status(state) + "\n"
-                + (state.flexible ? "Режим: в любое время, учебный день — до 04:00.\n" : "Строгих окон осталось: " + state.strictRemaining + ".\n")
-                + "Пропуск на эту неделю: " + (Planner.skipUsed(state, Planner.date(state, now)) ? "использован" : "доступен") + ".\n"
-                + upcoming(state, now);
+                + (Holiday.active(state, now)
+                        ? Holiday.heading(state) + "\nУрок #" + state.holidayLessonId + ". "
+                                + MentorContext.progress(Holiday.current(state)) + "."
+                        : (state.flexible ? "Режим: в любое время, учебный день — до 04:00.\n"
+                                : "Строгих окон осталось: " + state.strictRemaining + ".\n")
+                                + "Пропуск на эту неделю: " + (Planner.skipUsed(state, Planner.date(state, now)) ? "использован" : "доступен") + ".\n"
+                                + upcoming(state, now));
     }
 
     private void maybeSendWeekly(long chat, Instant now) throws IOException, InterruptedException {
@@ -2273,6 +2364,10 @@ final class MentorBot {
      */
     /** Where an answer goes: today's open step first; an optional tail only once today's lesson is done. */
     private static Lesson submittingLesson(MentorState state, Instant now) {
+        if (Holiday.active(state, now)) {
+            Lesson current = Holiday.current(state);
+            return current.currentTask() == null ? null : current;
+        }
         return state.lessons.stream().filter(lesson -> !lesson.paused && lesson.currentTask() != null
                 && lesson.end().isAfter(now) && (lesson.flexibleEnd != null ? !now.isBefore(lesson.start)
                         : lesson.started && !now.isBefore(lesson.start.minus(Planner.BEFORE))))
